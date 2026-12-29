@@ -49,12 +49,56 @@ default), `ApiLogJpaAutoConfiguration` activates and registers:
 | --- | --- |
 | `JpaApiLogWriter` | The `ApiLogWriter` implementation the core listener routes events through |
 | `ApiLogJpaSchemaInitializer` | Runs `V1.0__create_api_log.sql` against your `DataSource` (BUILTIN mode only) |
-| `ApiLogRepository` (via `@EnableJpaRepositories`) | Spring Data repository for `ApiLogEntity` |
+| `ApiLogRepository` | Spring Data repository for `ApiLogEntity`, registered as a plain bean |
+| `apiLogEntityRegistrar` | Adds `ApiLogEntity` to the persistence unit's managed types |
 | `ApiLogFlywayConfigurationCustomizer` | Appends `classpath:db/api-log` to Flyway's locations (FLYWAY mode only) |
 
-`@EntityScan(basePackageClasses = ApiLogEntity.class)` is wired automatically
-— you don't need to add `ApiLogEntity` to your own `@SpringBootApplication`'s
-package scan.
+### Your own entities and repositories are left alone
+
+The backend adds exactly one entity and one repository and does **not** use
+`@EntityScan` or `@EnableJpaRepositories`:
+
+- `ApiLogEntity` is appended to whatever managed types your application ends
+  up with — Spring Boot's default scan of your application package, or your
+  own `@EntityScan`.
+- `ApiLogRepository` is built directly with Spring Data's repository factory.
+  Spring Boot's `JpaRepositoriesAutoConfiguration` stays active, so your
+  repositories are still discovered without `@EnableJpaRepositories`.
+
+You don't need to mention any `kr.devslab.apilog` package in your own scan
+annotations. If you already do (versions up to 3.0.1 switched off Spring
+Boot's defaults, and listing the api-log packages next to your own was the
+workaround), nothing breaks: the starter sees that `ApiLogRepository` is
+already defined and does not register a second one. You can remove those
+entries at your convenience.
+
+The repository uses the `EntityManagerFactory` bean (the one named
+`entityManagerFactory` when there are several) and the `transactionManager`
+bean, the same defaults `@EnableJpaRepositories` has. Ahead-of-time (native
+image) processing of this setup has not been verified.
+
+### Several persistence units
+
+With one `PersistenceManagedTypes` bean (the normal case) there is nothing to
+configure. If your application declares one per persistence unit, only one of
+them receives `ApiLogEntity`, because only one of your databases has the
+`api_log` table:
+
+1. the `@Primary` `PersistenceManagedTypes` bean;
+2. without a primary one, the bean named `persistenceManagedTypes` (Spring
+   Boot's name);
+3. with neither, there is nothing to choose by and every bean receives the
+   entity. With `ddl-auto=validate` the units whose database has no `api_log`
+   table then fail at startup: mark the right bean `@Primary` or name it
+   `persistenceManagedTypes`.
+
+The unit chosen here has to be the one behind the `entityManagerFactory` bean,
+since that is the factory the repository uses. Versions up to 3.0.1 handled
+this case differently (the entity was scanned by a global `@EntityScan`), and
+the selection has been tested at the bean level only, not against an
+application with two real databases. If you manage persistence units by hand
+and the rule does not fit, exclude `ApiLogJpaAutoConfiguration` and register
+`ApiLogEntity`, `ApiLogRepository` and a `JpaApiLogWriter` yourself.
 
 ## The entity
 

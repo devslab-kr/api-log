@@ -7,6 +7,7 @@ import kr.devslab.apilog.event.ApiCallInitiatedEvent;
 import kr.devslab.apilog.event.ApiCallSuccessEvent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -26,13 +27,20 @@ import reactor.core.publisher.Mono;
  * {@link ApiCallSuccessEvent} on a successful response, or an
  * {@link ApiCallErrorEvent} on failure. The listener then writes the
  * {@code api_log} rows asynchronously — no reactor-vs-Spring-AOP friction
- * because the event publish is fire-and-forget.
+ * because the event publish is fire-and-forget. One case differs: a 2xx body
+ * that a typed method cannot map to the requested type is logged as
+ * {@code SUCCESS} here and as {@code ERROR} by the blocking client, see
+ * {@link #sendTyped}.
  *
  * <p>Registered automatically by
  * {@link kr.devslab.apilog.autoconfigure.ReactiveApiClientAutoConfiguration}
  * when {@code org.springframework:spring-webflux} is on the classpath (the
  * starter declares it as optional).
+ *
+ * <p>Logging never changes the outcome of a call: a failure to publish an
+ * event is logged and the pipeline continues.
  */
+@Slf4j
 public class ReactiveApiClientUtil {
 
     private final WebClient webClient;
@@ -56,22 +64,39 @@ public class ReactiveApiClientUtil {
      */
     public Mono<ApiResponse> send(HttpMethod method, ApiRequest request) {
         return Mono.fromRunnable(() ->
-                        eventPublisher.publishEvent(new ApiCallInitiatedEvent(this, request)))
+                        publishSafely(new ApiCallInitiatedEvent(this, request), request))
                 .then(exchange(method, request))
+                // Only a failure of the exchange itself is an API-call error. This
+                // sits before the success publication so a problem while publishing
+                // the success event is never recorded as a failed call.
+                .doOnError(error ->
+                        publishSafely(new ApiCallErrorEvent(this, request, error, 0, false), request))
                 .map(entity -> {
                     ApiResponse response = ApiResponse.builder()
                             .data(entity.getBody())
                             .statusCode(entity.getStatusCode().value())
                             .build();
-                    eventPublisher.publishEvent(new ApiCallSuccessEvent(this, request, response));
+                    publishSafely(new ApiCallSuccessEvent(this, request, response), request);
                     return response;
-                })
-                .doOnError(error ->
-                        eventPublisher.publishEvent(new ApiCallErrorEvent(this, request, error, 0, false)));
+                });
     }
 
+    /**
+     * Typed variant of {@link #send}. A successful response without a body
+     * (for example {@code 204 No Content}) completes the returned {@code Mono}
+     * empty instead of failing.
+     *
+     * <p><b>Differs from the blocking client in one case.</b> This method maps
+     * the body after {@link #send} has completed, and {@code send} has already
+     * published the {@link ApiCallSuccessEvent} by then. A 2xx response whose
+     * body cannot be mapped to {@code responseType} therefore fails the
+     * returned {@code Mono} but is logged as {@code SUCCESS} (the HTTP
+     * exchange did succeed); {@link RestApiClientUtil} logs the same situation
+     * as {@code ERROR}. The typed variants go through {@code send} on purpose,
+     * so that a subclass overriding {@code send} sees every call.
+     */
     public <T> Mono<T> sendTyped(HttpMethod method, ApiRequest request, Class<T> responseType) {
-        return send(method, request).map(resp -> deserialize(resp.getData(), responseType));
+        return send(method, request).mapNotNull(resp -> deserialize(resp.getData(), responseType));
     }
 
     // ====== GET =============================================================
@@ -182,10 +207,30 @@ public class ReactiveApiClientUtil {
     }
 
     private <T> T deserialize(String data, Class<T> type) {
+        if (data == null || data.isBlank()) {
+            return null;
+        }
         try {
             return objectMapper.readValue(data, type);
         } catch (Exception e) {
             throw new RuntimeException("Failed to deserialize response body", e);
+        }
+    }
+
+    /**
+     * Publishes a logging event without letting a publication failure reach the
+     * subscriber. Same contract as the blocking client: logging must not change
+     * the outcome of the call. That includes exceptions thrown by synchronous
+     * {@code @EventListener}s the application registered for these events:
+     * they are caught here and logged at WARN.
+     */
+    private void publishSafely(Object event, ApiRequest request) {
+        try {
+            eventPublisher.publishEvent(event);
+        } catch (RuntimeException e) {
+            log.warn("Could not publish {} for RequestId={}; the API call continues without this log entry",
+                    event.getClass().getSimpleName(),
+                    request != null ? request.getRequestId() : null, e);
         }
     }
 }

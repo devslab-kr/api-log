@@ -165,6 +165,8 @@ public ChargeResult charge(ChargeRequest input) {
 
 All `api_log` rows for that retry chain now share `request_id`, so you can pull the timeline with `WHERE request_id = '<chargeId>'`.
 
+Keep your own ids to 36 characters or fewer: `request_id` is `VARCHAR(36)` in the bundled table, and a longer id is stored as its first 36 characters. If your own table has a wider column, raise `api.log.limits.request-id` to match (see [Length limits](../reference/schema.md#length-limits)).
+
 See [Retry handling](retry-handling.md) for the full pattern including manual event publishing.
 
 ## PUT / DELETE / PATCH
@@ -184,6 +186,25 @@ User patched = api.patchSyncTyped("/users/1", Map.of("email", "new@example.com")
 ```
 
 Async variants exist for all of them (`putAsync`, `deleteAsyncTyped`, etc.).
+
+### Responses without a body
+
+A `204 No Content` (or any 2xx with an empty body) is a successful call. The typed variants have nothing to map, so they return `null` (the async ones complete with `null`), and a `SUCCESS` row is written. `ReactiveApiClientUtil`'s typed variants complete empty.
+
+```java
+DeletionReceipt dr = api.deleteSyncTyped("/users/1", DeletionReceipt.class);
+if (dr == null) {
+    // the server answered 204
+}
+```
+
+Versions up to 3.0.1 threw `IllegalArgumentException` here and logged the call as an `ERROR`. A body that is present but cannot be mapped to the requested type is still an error.
+
+## Logging never changes the outcome of a call
+
+The log rows are a side channel. If publishing an event fails, the client logs a warning and carries on: the request is still sent, the response is still returned, and an HTTP failure still surfaces as the HTTP exception. What you lose is that log row. (A saturated logging executor does not even get that far: the listener drops the write itself and logs a warning.)
+
+This covers **your own listeners too**. If you register a synchronous `@EventListener` for `ApiCallInitiatedEvent`, `ApiCallSuccessEvent` or `ApiCallErrorEvent` and it throws, the bundled clients catch that exception and log it at WARN; it does not reach the code that made the call. Such a listener cannot be used to veto or fail an outbound call, and a bug in it shows up only in the log. Events you publish yourself with `ApplicationEventPublisher` are not wrapped this way: there, a synchronous listener's exception propagates to your `publishEvent` call as usual.
 
 ## Roadmap
 

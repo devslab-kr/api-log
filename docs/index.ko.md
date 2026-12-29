@@ -66,7 +66,7 @@ SELECT event_type, endpoint, status_code, timestamp FROM api_log ORDER BY id DES
 
 -   :material-restart: **재시도 인식 스키마**
 
-    `RETRY_ERROR` 이벤트 타입 + `retry_count` / `is_retry` 컬럼으로 불안정한 호출의 매 시도를 기록 가능. 리스너 자체도 일시적 DB 실패에 대해 로그 쓰기를 3번 재시도하므로 흔들리는 연결로 로그 행이 손실되지 않음.
+    `RETRY_ERROR` 이벤트 타입 + `retry_count` / `is_retry` 컬럼으로 불안정한 호출의 매 시도를 기록 가능. 리스너 자체도 로그 쓰기마다 최대 3회까지 시도하므로(JPA와 MyBatis 백엔드) 흔들리는 연결로 로그 행이 손실되지 않음.
 
 -   :material-rocket-launch: **Virtual Threads 지원**
 

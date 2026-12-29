@@ -142,7 +142,7 @@ RestApiClientUtil#getSync("/users/1")
 ApiResponse 반환
 ```
 
-두 번의 `publishEvent`는 동기로 실행되지만 `ApiEventListener`는 `@Async`로 처리되어 — 실제 DB INSERT는 백그라운드 executor에서 실행됩니다. 호출자는 로그 INSERT를 절대 기다리지 않습니다.
+두 번의 `publishEvent`는 동기로 실행되지만 `ApiEventListener`가 작업을 전용 executor에 넘기므로 실제 DB INSERT는 백그라운드 executor에서 실행됩니다. 호출자는 로그 INSERT를 절대 기다리지 않습니다.
 
 ## 다음 단계
 

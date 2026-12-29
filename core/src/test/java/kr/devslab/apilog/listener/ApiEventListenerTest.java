@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.retry.support.RetryTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
@@ -21,9 +23,8 @@ import static org.mockito.Mockito.mock;
  * bean is injected — the v0.6.0 SPI seam. The writer is a {@link RecordingWriter}
  * that captures calls; tests assert ordering / arguments / fault-tolerance.
  *
- * <p>The {@code @Retryable} behavior is exercised in a separate Spring-context
- * test in the {@code :jpa} module — here we only need the writer wiring to
- * work, so no Spring context.
+ * <p>The log-write retry lives in the listener itself (a {@code RetryTemplate},
+ * not an annotation), so it is exercised here without a Spring context.
  */
 class ApiEventListenerTest {
 
@@ -90,6 +91,55 @@ class ApiEventListenerTest {
     }
 
     // ------------------------------------------------------------------ //
+    // Log-write retry                                                      //
+    // ------------------------------------------------------------------ //
+
+    @Test
+    void transientWriteFailure_isRetried_andTheRowIsWritten() {
+        // Default policy: 3 attempts, 1s apart — this test takes about 2s.
+        FlakyWriter flaky = new FlakyWriter(2);
+        ApiEventListener retrying = new ApiEventListener(flaky);
+        ApiRequest request = ApiRequest.builder().endpoint("/x").requestId("r-5").build();
+
+        retrying.handleApiCallInitiated(new ApiCallInitiatedEvent(this, request));
+
+        assertThat(flaky.attempts.get()).isEqualTo(3);
+        assertThat(flaky.initiated).hasSize(1);
+    }
+
+    @Test
+    void everyEventTypeIsRetried() {
+        FlakyWriter flaky = new FlakyWriter(1);
+        ApiEventListener retrying = new ApiEventListener(flaky, noBackoff(3));
+        ApiRequest request = ApiRequest.builder().endpoint("/x").requestId("r-6").build();
+        ApiResponse response = ApiResponse.builder().statusCode(200).build();
+
+        retrying.handleApiCallSuccess(new ApiCallSuccessEvent(this, request, response));
+        assertThat(flaky.success).hasSize(1);
+
+        flaky.failuresLeft.set(1);
+        retrying.handleApiCallError(new ApiCallErrorEvent(this, request, new RuntimeException("boom"), 0, false));
+        assertThat(flaky.errors).hasSize(1);
+    }
+
+    @Test
+    void permanentWriteFailure_stopsAfterMaxAttempts_andIsSwallowed() {
+        FlakyWriter broken = new FlakyWriter(Integer.MAX_VALUE);
+        ApiEventListener retrying = new ApiEventListener(broken, noBackoff(ApiEventListener.MAX_ATTEMPTS));
+        ApiRequest request = ApiRequest.builder().endpoint("/x").requestId("r-7").build();
+
+        // Must not throw.
+        retrying.handleApiCallInitiated(new ApiCallInitiatedEvent(this, request));
+
+        assertThat(broken.attempts.get()).isEqualTo(3);
+        assertThat(broken.initiated).isEmpty();
+    }
+
+    private static RetryTemplate noBackoff(int maxAttempts) {
+        return RetryTemplate.builder().maxAttempts(maxAttempts).noBackoff().build();
+    }
+
+    // ------------------------------------------------------------------ //
     // Test doubles                                                         //
     // ------------------------------------------------------------------ //
 
@@ -111,6 +161,41 @@ class ApiEventListenerTest {
         @Override
         public void writeError(ApiCallErrorEvent event) {
             errors.add(event);
+        }
+    }
+
+    /** Throws for the first {@code failures} calls, then records like {@link RecordingWriter}. */
+    static class FlakyWriter extends RecordingWriter {
+        final AtomicInteger failuresLeft;
+        final AtomicInteger attempts = new AtomicInteger();
+
+        FlakyWriter(int failures) {
+            this.failuresLeft = new AtomicInteger(failures);
+        }
+
+        private void maybeFail() {
+            attempts.incrementAndGet();
+            if (failuresLeft.getAndUpdate(n -> n > 0 ? n - 1 : 0) > 0) {
+                throw new IllegalStateException("db down");
+            }
+        }
+
+        @Override
+        public void writeInitiated(ApiCallInitiatedEvent event) {
+            maybeFail();
+            super.writeInitiated(event);
+        }
+
+        @Override
+        public void writeSuccess(ApiCallSuccessEvent event) {
+            maybeFail();
+            super.writeSuccess(event);
+        }
+
+        @Override
+        public void writeError(ApiCallErrorEvent event) {
+            maybeFail();
+            super.writeError(event);
         }
     }
 }

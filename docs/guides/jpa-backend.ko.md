@@ -47,12 +47,52 @@ JPA 백엔드가 classpath에 있고 `api.log.enabled=true`(기본값)이면
 | --- | --- |
 | `JpaApiLogWriter` | 코어 리스너가 이벤트를 라우팅하는 `ApiLogWriter` 구현체 |
 | `ApiLogJpaSchemaInitializer` | `DataSource`에 `V1.0__create_api_log.sql` 실행 (BUILTIN 모드만) |
-| `ApiLogRepository` (`@EnableJpaRepositories` 경유) | `ApiLogEntity` 용 Spring Data 리포지토리 |
+| `ApiLogRepository` | `ApiLogEntity` 용 Spring Data 리포지토리. 일반 빈으로 등록됩니다 |
+| `apiLogEntityRegistrar` | 영속성 유닛의 관리 대상 타입에 `ApiLogEntity` 추가 |
 | `ApiLogFlywayConfigurationCustomizer` | Flyway locations에 `classpath:db/api-log` 추가 (FLYWAY 모드만) |
 
-`@EntityScan(basePackageClasses = ApiLogEntity.class)`이 자동으로 적용되므로
-사용자 `@SpringBootApplication` 패키지 스캔에 `ApiLogEntity`를 별도로 추가할
-필요 없습니다.
+### 애플리케이션의 엔티티와 리포지토리는 건드리지 않습니다
+
+백엔드는 엔티티 하나와 리포지토리 하나만 더하고, `@EntityScan`과
+`@EnableJpaRepositories`는 **쓰지 않습니다**:
+
+- `ApiLogEntity`는 애플리케이션이 최종적으로 갖게 되는 관리 대상 타입 목록에
+  덧붙여집니다. 그 목록이 Spring Boot의 기본 스캔(애플리케이션 패키지)에서
+  왔든, 직접 선언한 `@EntityScan`에서 왔든 같습니다.
+- `ApiLogRepository`는 Spring Data의 리포지토리 팩토리로 직접 만듭니다.
+  Spring Boot의 `JpaRepositoriesAutoConfiguration`이 계속 동작하므로
+  애플리케이션의 리포지토리는 `@EnableJpaRepositories` 없이도 발견됩니다.
+
+스캔 어노테이션에 `kr.devslab.apilog` 패키지를 적을 필요가 없습니다. 이미
+적어 둔 경우에도 문제는 없습니다. 3.0.1까지는 스타터가 Spring Boot의 기본
+동작을 꺼 버렸기 때문에 api-log 패키지를 함께 나열하는 것이 우회책이었는데,
+이제는 스타터가 `ApiLogRepository`가 이미 정의된 것을 보고 두 번째 빈을
+등록하지 않습니다. 해당 항목은 편할 때 지우면 됩니다.
+
+리포지토리는 `EntityManagerFactory` 빈(여러 개면 이름이
+`entityManagerFactory`인 빈)과 `transactionManager` 빈을 사용합니다.
+`@EnableJpaRepositories`의 기본값과 같습니다. 이 구성의 AOT(네이티브 이미지)
+처리는 검증하지 않았습니다.
+
+### 영속성 유닛이 여러 개일 때 {#several-persistence-units}
+
+`PersistenceManagedTypes` 빈이 하나뿐이면(일반적인 경우) 설정할 것이 없습니다.
+애플리케이션이 영속성 유닛마다 하나씩 선언했다면 그중 하나만 `ApiLogEntity`를
+받습니다. `api_log` 테이블은 데이터베이스 한 곳에만 있기 때문입니다:
+
+1. `@Primary`인 `PersistenceManagedTypes` 빈
+2. primary가 없으면 이름이 `persistenceManagedTypes`인 빈(Spring Boot가 쓰는 이름)
+3. 둘 다 없으면 고를 기준이 없어 모든 빈이 엔티티를 받습니다. 이때
+   `ddl-auto=validate`라면 `api_log` 테이블이 없는 데이터베이스의 유닛이 시작
+   단계에서 실패합니다. 맞는 빈에 `@Primary`를 붙이거나 이름을
+   `persistenceManagedTypes`로 지정하세요.
+
+여기서 선택된 유닛은 `entityManagerFactory` 빈의 유닛이어야 합니다. 리포지토리가
+그 팩토리를 쓰기 때문입니다. 3.0.1까지는 이 경우를 다르게 처리했고(전역
+`@EntityScan`으로 엔티티를 스캔), 이 선택 규칙은 빈 수준에서만 테스트했으며
+실제 데이터베이스 두 개를 가진 애플리케이션으로는 검증하지 않았습니다. 영속성
+유닛을 직접 구성하고 있고 이 규칙이 맞지 않는다면 `ApiLogJpaAutoConfiguration`을
+제외하고 `ApiLogEntity`, `ApiLogRepository`, `JpaApiLogWriter`를 직접 등록하세요.
 
 ## 엔티티
 

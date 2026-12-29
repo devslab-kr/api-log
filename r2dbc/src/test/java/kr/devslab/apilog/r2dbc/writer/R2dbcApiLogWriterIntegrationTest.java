@@ -164,6 +164,23 @@ class R2dbcApiLogWriterIntegrationTest {
         });
     }
 
+    @Test
+    void endpointAndRequestIdLongerThanTheirColumns_areStoredTruncatedInsteadOfLosingTheRow() {
+        // api_log.endpoint is VARCHAR(255), api_log.request_id is VARCHAR(36).
+        // PostgreSQL rejects longer values, which used to cost the whole row.
+        String requestId = "order-" + "9".repeat(54);
+        String endpoint = "https://api.example.com/search?q=" + "x".repeat(400);
+        ApiRequest request = ApiRequest.builder().endpoint(endpoint).requestId(requestId).build();
+
+        writer.writeInitiated(new ApiCallInitiatedEvent(this, request));
+
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            List<Map<String, Object>> rows = fetchByRequestId(requestId.substring(0, 36));
+            assertThat(rows).hasSize(1);
+            assertThat(rows.get(0).get("endpoint")).isEqualTo(endpoint.substring(0, 255));
+        });
+    }
+
     private List<Map<String, Object>> fetchByRequestId(String requestId) {
         return databaseClient.sql("""
                         SELECT event_type, endpoint, payload::text AS payload,

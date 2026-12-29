@@ -7,8 +7,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import kr.devslab.apilog.dto.ApiRequest;
+import kr.devslab.apilog.dto.ApiResponse;
+import kr.devslab.apilog.event.ApiCallSuccessEvent;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -300,8 +305,70 @@ class ReactiveApiClientUtilWireIT {
     }
 
     // =========================================================================
+    // A successful response without a body (204) completes the typed Mono
+    // empty and is logged as a success.
+    // =========================================================================
+
+    @Test
+    void deleteTyped_204NoContent_completesEmpty_andIsLoggedAsSuccess() {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        ReactiveApiClientUtil recording = utilPublishingTo(events::add);
+        server.enqueue(new MockResponse().setResponseCode(204));
+
+        TestPojo result = recording.deleteTyped(url("/widgets/1"), TestPojo.class)
+                .block(Duration.ofSeconds(2));
+
+        assertThat(result).isNull();
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent", "ApiCallSuccessEvent");
+    }
+
+    // =========================================================================
+    // A failure to publish an event must not change the outcome of the call.
+    // =========================================================================
+
+    @Test
+    void publisherRejectsEveryEvent_requestIsStillSent_andTheResponseIsReturned() throws InterruptedException {
+        ReactiveApiClientUtil rejecting = utilPublishingTo(event -> {
+            throw new TaskRejectedException("logging queue full");
+        });
+        enqueueOkJson();
+
+        ApiResponse response = rejecting.post(url("/widgets"), "{\"name\":\"Ada\"}")
+                .block(Duration.ofSeconds(2));
+
+        assertThat(response).isNotNull();
+        assertThat(response.getStatusCode()).isEqualTo(200);
+        assertThat(server.takeRequest(2, TimeUnit.SECONDS)).isNotNull();
+    }
+
+    @Test
+    void successEventCannotBePublished_callIsNotTurnedIntoAnError() {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        ReactiveApiClientUtil util = utilPublishingTo(event -> {
+            if (event instanceof ApiCallSuccessEvent) {
+                throw new TaskRejectedException("logging queue full");
+            }
+            events.add(event);
+        });
+        enqueueOkJson();
+
+        ApiResponse response = util.get(url("/widgets/1")).block(Duration.ofSeconds(2));
+
+        assertThat(response).isNotNull();
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent");
+    }
+
+    // =========================================================================
     // Test fixtures
     // =========================================================================
+
+    private static ReactiveApiClientUtil utilPublishingTo(ApplicationEventPublisher publisher) {
+        return new ReactiveApiClientUtil(WebClient.builder().build(), publisher, new ObjectMapper());
+    }
+
+    private static List<String> eventNames(List<Object> events) {
+        return events.stream().map(event -> event.getClass().getSimpleName()).toList();
+    }
 
     public record TestPojo(String name, int score) {}
 }

@@ -31,8 +31,8 @@ CREATE INDEX idx_timestamp  ON api_log (timestamp);
 |---|---|---|---|
 | `id` | `BIGSERIAL` | 불가 | 기본키. INSERT 사이에 단조 증가 — 한 `request_id` 내 정렬에 사용. |
 | `event_type` | `VARCHAR(50)` | 불가 | `INITIATED`, `SUCCESS`, `ERROR`, `RETRY_ERROR` 중 하나. [이벤트](events.md) 참고. |
-| `request_id` | `VARCHAR(36)` | 불가 | `RestApiClientUtil`이 생성하는 UUID (또는 이벤트 발행자). 한 논리적 호출의 행들을 연결. |
-| `endpoint` | `VARCHAR(255)` | 불가 | URL 경로 또는 호출 대상. 예: `/api/users/1`, `https://vendor.com/charge`, `grpc:UserService/Get`. |
+| `request_id` | `VARCHAR(36)` | 불가 | `RestApiClientUtil`이 생성하는 UUID (또는 이벤트 발행자). 한 논리적 호출의 행들을 연결. 36자를 넘는 값은 잘립니다 — [길이 제한](#length-limits) 참고. |
+| `endpoint` | `VARCHAR(255)` | 불가 | URL 경로 또는 호출 대상. 예: `/api/users/1`, `https://vendor.com/charge`, `grpc:UserService/Get`. 255자를 넘는 값은 잘립니다 — [길이 제한](#length-limits) 참고. |
 | `payload` | `JSONB` | 허용 | 요청 본문. 소스가 JSON이면 JSONB로 저장, 아니면 문자열로 감싸짐. 본문이 없으면 null. |
 | `response` | `JSONB` | 허용 | 응답 본문. `INITIATED`, `ERROR`, `RETRY_ERROR` 시 null. |
 | `status_code` | `INT` | 허용 | HTTP 상태. `INITIATED`이거나 응답 전 에러(연결 거부, 타임아웃)일 때 null. 업스트림이 무언가 응답하면 설정됨. |
@@ -40,6 +40,36 @@ CREATE INDEX idx_timestamp  ON api_log (timestamp);
 | `timestamp` | `TIMESTAMP` | 불가 | 리스너가 행을 쓴 시각. 이벤트 생성 시점이 아닌 서버 사이드 — 정확한 요청 지연이 필요하면 페이로드에 직접 기록. |
 | `retry_count` | `INT` | 허용, 기본 `0` | 시도 번호. 첫 호출은 `0`, 재시도마다 `1+`. |
 | `is_retry` | `BOOLEAN` | 허용, 기본 `false` | 재시도 행에서 `true`. 재시도 위주 쿼리에 편리한 술어. |
+
+## 길이 제한 {#length-limits}
+
+번들 테이블에서 `request_id`는 36자, `endpoint`는 255자까지 담습니다. PostgreSQL은 더 긴 값을 잘라 넣지 않고 거부하므로, 세 백엔드 writer 모두 INSERT 전에 이 두 값을 줄입니다(`api-log-core`의 `ApiLogColumnLimits` 빈). 행은 유지되고 값의 뒷부분만 사라집니다. 컬럼별 첫 번째 잘림은 WARN, 이후는 DEBUG로 로깅합니다.
+
+실제로는 이런 뜻입니다:
+
+- **긴 URL** — 쿼리 스트링이 긴 엔드포인트는 앞 255자만 저장됩니다. 요청 본문 전체는 여전히 `payload`에 있습니다.
+- **직접 정한 요청 ID** — 36자를 넘는 `requestId`를 넘기면 행은 앞 36자로 저장됩니다. 조회할 때는 줄어든 값을 쓰고, ID가 앞 36자 안에서 유일하도록 하세요. 그렇지 않으면 관계없는 호출이 같은 `request_id`를 공유합니다.
+- **커스텀 writer** — 직접 구현한 `ApiLogWriter`는 자동으로 잘리지 않습니다. 번들 테이블에 쓴다면 `ApiLogColumnLimits` 빈을 주입받아 `limits.requestId(...)` / `limits.endpoint(...)`를 호출하세요. (Spring 밖에서는 `ApiLogColumnLimits.defaults()`가 36 / 255 제한을 돌려줍니다.)
+
+3.0.1까지는 원본 값을 그대로 넣었기 때문에 이런 호출은 로그 행 전체를 잃었습니다(INSERT가 실패하고 그 실패는 로그에만 남았습니다).
+
+### 컬럼이 더 넓을 때 {#when-your-columns-are-wider}
+
+기본값(36과 255)은 번들 DDL의 폭입니다. writer는 실제 테이블을 들여다보지 않으므로, 컬럼이 더 넓다면 직접 알려 줘야 합니다. 그렇지 않으면 컬럼에 들어갈 수 있는 값이 잘립니다:
+
+```yaml title="application.yml"
+api:
+  log:
+    limits:
+      request-id: 255    # api_log.request_id의 실제 폭
+      endpoint: 2048     # api_log.endpoint의 실제 폭
+```
+
+`0`이면 그 컬럼은 자르지 않습니다(`TEXT` 컬럼에 쓰세요). 음수면 애플리케이션이 시작 단계에서 멈춥니다.
+
+**번들 DDL로 테이블을 만들지 않았다면** 여기에 해당합니다. 흔한 경우는 `api.log.schema.management=none`과 `spring.jpa.hibernate.ddl-auto=create` 또는 `update`를 함께 쓰는 구성입니다. 엔티티가 `endpoint`에만 길이를 선언하기 때문에 Hibernate는 `request_id`를 `VARCHAR(255)`로 만듭니다. 3.0.1까지 이런 애플리케이션은 255자까지의 요청 ID를 온전히 저장했습니다. 이제는 `api.log.limits.request-id=255`가 없으면 앞 36자만 저장하고, 전체 ID로 조회하면 아무것도 찾지 못합니다.
+
+실제 컬럼보다 큰 제한은 설정하지 마세요. INSERT가 실패해 행을 잃습니다. 이 제한이 생기기 전과 같은 결과입니다.
 
 ## 번들 인덱스
 

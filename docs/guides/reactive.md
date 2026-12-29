@@ -50,6 +50,8 @@ Behind the scenes:
 2. On 2xx response → `ApiCallSuccessEvent` → `SUCCESS` row with the real status code and body
 3. On 4xx/5xx or network failure → `ApiCallErrorEvent` → `ERROR` row with `status_code`, structured `error_message`, and the upstream `responseBody`
 
+One case differs from the blocking client. The typed methods (`getTyped`, `postTyped`, `sendTyped`, ...) map the body after the exchange has completed and its `SUCCESS` row has been published. If a 2xx body cannot be mapped to the requested type, the returned `Mono` fails with a `RuntimeException` ("Failed to deserialize response body"), but the call is logged as `SUCCESS`, because the HTTP exchange did succeed. `RestApiClientUtil` logs the same situation as `ERROR`. Handle the failed `Mono` in your pipeline; do not look for it in `api_log`.
+
 ## Method matrix
 
 Same shape as the blocking client — every verb × raw / typed, plus the `send()` / `sendTyped()` cores.

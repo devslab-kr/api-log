@@ -6,6 +6,227 @@
 
 ## [Unreleased]
 
+3.0.1 리뷰에서 나온 문제들을 고쳤습니다. 그중 몇 가지는
+애플리케이션이 의존하고 있었을 수 있는 동작을 바꿉니다. 그런 항목을 먼저
+적고 각각 무엇을 하면 되는지 함께 적었습니다.
+
+### 동작 변경 — 업그레이드 전에 읽어 주세요
+
+- **JPA: 스타터가 더 이상 `@EntityScan`과 `@EnableJpaRepositories`를 적용하지
+  않습니다.** JPA 자동 구성에 붙어 있던 이 두 어노테이션이 애플리케이션
+  전체에 대해 Spring Boot의 기본 동작을 꺼 버렸습니다. 직접 `@EntityScan`을
+  선언하지 않으면 애플리케이션의 엔티티가 발견되지 않았고, 직접
+  `@EnableJpaRepositories`를 선언하지 않으면 리포지토리가 만들어지지
+  않았습니다. 이제 스타터는 `ApiLogEntity`(관리 대상 타입 목록에 덧붙임)와
+  `ApiLogRepository` 빈만 더합니다.
+  *마이그레이션:* 대부분의 애플리케이션은 바꿀 것이 없지만, Spring Boot가
+  이제 무엇을 찾는지는 확인하세요. 기본 스캔이 다시 동작하므로, 스타터의
+  어노테이션이 적용되던 동안 등록되지 않던 애플리케이션 패키지 아래의
+  `@Entity` 클래스와 Spring Data 리포지토리 인터페이스가 이제 발견됩니다.
+  리포지토리 빈이 만들어지고, 테이블은 `spring.jpa.hibernate.ddl-auto` 설정에
+  따라 검증되거나 생성됩니다. 그중 빠져 있어야 하는 것이 있다면(예: 다른
+  영속성 유닛에 속한 것) `@EntityScan` / `@EnableJpaRepositories`를 직접
+  선언하세요. 우회책으로 스캔 어노테이션에 `kr.devslab.apilog...` 패키지를
+  추가해 두었다면 그대로 동작하고(스타터는 `ApiLogRepository`가 이미 정의돼
+  있으면 물러납니다), 지워도 됩니다. 이 문제 때문에만 추가한 스캔
+  어노테이션도 지울 수 있습니다. `PersistenceManagedTypes` 빈이 여러 개인
+  애플리케이션에서는 그중 하나만 `ApiLogEntity`를 받습니다. `@Primary`인 빈,
+  없으면 이름이 `persistenceManagedTypes`인 빈, 그것도 없으면 전부입니다(JPA
+  백엔드 가이드의 "영속성 유닛이 여러 개일 때" 참고).
+- **리스너의 executor는 더 이상 `Executor` 빈이 아니고, 리스너는 더 이상
+  `@Async`를 쓰지 않습니다.** `apiLogPlatformThreadExecutor` /
+  `apiLogVirtualThreadExecutor`가 등록되면 Spring Boot의
+  `applicationTaskExecutor`가 물러났기 때문에, 이 빈이 유일한 `Executor`가
+  되어 애플리케이션의 모든 `@Async` 메서드가 스레드 20개짜리
+  `ApiLogEvent-*` 풀에서 실행됐습니다. 두 빈(그리고
+  `ApiLogCoreAutoConfiguration`의 같은 이름의 `@Bean` 메서드)은
+  **삭제됐습니다**. 로깅 executor는 이제 `ApiLogEventExecutor` 타입의 빈
+  하나이고 이름은 `apiLogEventExecutor`입니다. 이 타입은 `Executor`가 아니고,
+  그 뒤의 풀은 빈이 아니며, 리스너는 로그 쓰기를 여기에 직접 제출합니다.
+  스타터가 등록하는 어떤 것도 더 이상 애플리케이션의 executor로 선택될 수
+  없습니다. Spring Boot가 task executor를 등록하지 않는 애플리케이션(자체
+  `ExecutorService` / `Executor` 빈이 있거나
+  `TaskExecutionAutoConfiguration`을 제외한 경우)에서도 마찬가지입니다.
+  *마이그레이션:*
+    - 애플리케이션의 `@Async` 메서드는 이제 스타터가 없을 때 실행되던 곳에서
+      실행됩니다. Spring Boot의 `applicationTaskExecutor`(`spring.task.execution.*`로
+      설정, 기본 큐는 무제한)이거나, 애플리케이션의 구성이 고른 executor입니다.
+      자신의 작업에 api-log 풀의 한도를 기대하고 있었다면
+      `spring.task.execution.pool.*`을 설정하세요.
+    - **`spring.task.execution.*`은 더 이상 로깅 풀에 닿지 않습니다.**
+      3.0.1까지의 문서는 리스너를 `spring.task.execution.pool.*`과
+      `thread-name-prefix: api-log-`로 조정하라고 안내했습니다. 이 속성들은
+      이제 애플리케이션의 `applicationTaskExecutor`만 설정합니다. api-log
+      때문에 넣어 둔 설정이 남아 있다면 지우고(그대로 두면 애플리케이션의
+      `@Async` 스레드 이름이 `api-log-*`가 됩니다), 로깅 풀의 크기는
+      `ApiLogEventExecutor` 빈을 선언해서 정하세요.
+    - **`AsyncConfigurer`와 `taskExecutor` 빈은 더 이상 로그 쓰기가 실행되는
+      곳을 정하지 않습니다.** 둘 중 하나로 리스너를 특정 풀에 올려 두었다면,
+      그 풀을 감싼 `ApiLogEventExecutor` 빈을 선언하세요.
+    - `apiLogPlatformThreadExecutor`나 `apiLogVirtualThreadExecutor`를 이름
+      또는 타입으로 주입받고 있었다면 그 주입 지점은 더 이상 api-log 빈으로
+      해석되지 않습니다. `ApiLogEventExecutor`를 주입받거나, 더 좋게는 자체
+      executor를 쓰세요. 로깅 executor는 가득 차면 작업을 버립니다.
+    - executor를 교체하려면 `ApiLogEventExecutor` 타입의 빈(이름은 무엇이든)을
+      선언하세요. 스타터의 빈은 물러납니다. 스레드 풀은 별도의 빈으로 만들지
+      말고 그 `@Bean` 메서드 안에서 만드세요. `Executor` 빈이 생기면 Spring
+      Boot의 `applicationTaskExecutor`가 다시 물러나고 그 빈이 `@Async`의
+      기본값이 될 수 있습니다. 설정 레퍼런스의 "비동기 executor" 참고.
+    - Spring 컨텍스트 밖에서(또는 `ApiLogEventExecutor` 빈이 없는
+      컨텍스트에서) 직접 만든 `ApiEventListener`는 발행 스레드에서 씁니다.
+      스타터를 쓰는 애플리케이션에 선언한 리스너 빈은 executor를 스스로
+      찾습니다.
+- **타입이 지정된 HTTP 호출은 본문 없는 응답에 `null`을 반환합니다.**
+  `getSyncTyped` / `deleteSyncTyped` / `sendTyped` 등은 `204 No Content`나
+  본문이 빈 2xx에서 `IllegalArgumentException`을 던지고 호출을 `ERROR`로
+  기록했습니다. 이제 `null`을 반환하고(비동기는 `null`로 완료,
+  `ReactiveApiClientUtil`은 빈 상태로 완료) `SUCCESS`로 기록합니다.
+  *마이그레이션:* "본문 없음"을 그 예외로 판별하던 코드는 `null`(또는 빈
+  `Mono`)을 확인하도록 바꾸세요.
+- **`request_id`와 `endpoint`는 잘립니다. 기본 길이는 번들 테이블의 컬럼
+  폭입니다.** 36자 / 255자를 넘는 값은 PostgreSQL이 INSERT를 거부했고, 그
+  호출은 로그 행을 잃었습니다. 이제 세 writer 모두 앞 36자 / 255자를
+  저장합니다. writer는 실제 테이블을 들여다보지 않습니다. 제한은
+  `api.log.limits.request-id`(기본 `36`)와 `api.log.limits.endpoint`(기본
+  `255`)에서 오고, `0`이면 그 컬럼은 자르지 않습니다.
+  *마이그레이션:*
+    - 테이블을 번들 DDL로 만들었다면(`BUILTIN`, `FLYWAY`, 또는 스크립트를
+      직접 적용) 설정할 것이 없습니다. 36자를 넘는 `requestId`를 직접
+      넘긴다면 앞 36자로 조회하고, ID가 그 길이 안에서 유일하도록 하세요.
+    - **`api_log` 컬럼이 더 넓다면 제한을 실제 폭으로 설정하세요. 그렇지
+      않으면 지금까지 온전히 저장되던 값이 잘립니다.** 컬럼을 직접 넓힌
+      경우와, Hibernate가 테이블을 만든 경우(`api.log.schema.management=none`에
+      `spring.jpa.hibernate.ddl-auto=create` / `update`)가 해당합니다.
+      Hibernate는 `request_id`를 `VARCHAR(255)`로 만듭니다. 이런
+      애플리케이션은 3.0.1까지 60자짜리 요청 ID를 온전히 저장했습니다.
+      업그레이드 후에는 `api.log.limits.request-id=255`를 설정하지 않으면 앞
+      36자만 저장하고, 전체 ID로 조회하면 아무것도 찾지 못합니다.
+    - 직접 구현한 `ApiLogWriter`는 자동으로 잘리지 않습니다.
+      `ApiLogColumnLimits` 빈을 주입받아 쓰세요.
+- **애플리케이션의 Jackson 모듈이 이제 `ObjectMapper`에 적용됩니다(전에는
+  조용히 버려졌습니다).** 3.0.1까지 스타터는 Spring Boot가 모아 둔 모듈
+  목록을 통째로 바꿨기 때문에, 애플리케이션의 `Module` 빈과 `@JsonComponent` /
+  `@JsonMixin` 클래스가 Spring Boot의 `ObjectMapper`에 아무 영향도 주지
+  못했습니다. 이제 스타터가 없을 때와 똑같이 설치됩니다. 이것이 수정이고,
+  그 결과 애플리케이션이 만들고 받는 JSON이 달라질 수 있습니다. HTTP 응답과
+  요청 바인딩, 그리고 스타터가 직접 직렬화하는 값(번들 클라이언트가 보내는
+  요청 본문, 타입 지정 응답 매핑, `api_log`에 저장되는 내용)이 해당합니다.
+  등록만 돼 있고 효과가 없던 날짜나 금액 직렬화기가 효과를 내기 시작합니다.
+  *마이그레이션:* 업그레이드 전후로 응답 계약 테스트를 돌리세요(또는 실제
+  응답 몇 개를 비교하세요). 원하지 않는 방향으로 출력이 달라졌다면 원인은
+  애플리케이션이 등록한 모듈입니다. 그 `Module` 빈이나 `@JsonComponent`를
+  지우거나 처리 대상을 좁히세요.
+- **로깅 큐가 가득 차면 호출을 실패시키는 대신 로그 쓰기를 버립니다.**
+  플랫폼 스레드 풀이 포화되면 `TaskRejectedException`이 `publishEvent`를 지나
+  `RestApiClientUtil` 호출자에게 전파됐습니다. 외부 호출이 아예 나가지
+  않거나, 성공한 호출이 실패로 보고되고 `ERROR`로 기록됐습니다. 이제 로깅
+  executor는 경고와 함께 그 쓰기를 버리고(첫 번째와 이후 100번째마다 로그),
+  두 HTTP 클라이언트는 이벤트 발행 실패를 밖으로 내보내지 않습니다. 이
+  executor에는 로그 쓰기만 제출되므로 다른 작업이 버려지는 일은 없습니다.
+  *마이그레이션:* 없습니다. 그 예외를 역압 신호로 쓰고 있었다면
+  `api-log executor cannot accept more work` 경고를 지켜보거나
+  `ApiLogEventExecutor.droppedCount()`를 읽으세요.
+- **번들 클라이언트는 애플리케이션이 등록한 이벤트 리스너의 예외도
+  삼킵니다.** "이벤트 발행 실패를 밖으로 내보내지 않는다"에는 api-log의
+  리스너가 아닌 것도 포함됩니다. `ApiCallInitiatedEvent`,
+  `ApiCallSuccessEvent`, `ApiCallErrorEvent`에 동기 `@EventListener`를 등록해
+  두었고 그 리스너가 예외를 던지면, `RestApiClientUtil` /
+  `ReactiveApiClientUtil`은 이제 그 예외를 WARN으로 로깅하고 계속
+  진행합니다. 3.0.1까지는 호출자에게 전파됐습니다.
+  *마이그레이션:* 이런 리스너로 외부 호출을 막거나 실패시키지 마세요. 그
+  검사는 클라이언트를 호출하기 전에 하세요. `ApplicationEventPublisher`로
+  직접 발행하는 이벤트는 영향이 없습니다.
+- **`retryListener` 빈이 사라졌습니다.** `RetryConfig`가 등록하던
+  `RetryListener`는 아무도 설정하지 않는 재시도 컨텍스트 속성을 읽었기 때문에
+  아무 일도 하지 않았는데, Spring Retry는 이것을 애플리케이션의 모든
+  `@Retryable` 메서드에 붙였습니다. `RetryConfig`는 계속 `@EnableRetry`를
+  켭니다.
+  *마이그레이션:* 그 빈을 이름으로 주입받지 않았다면 없습니다.
+- **로그 쓰기가 이제 실제로 재시도됩니다.** 아래 참고. 모든 예외를
+  재시도하고, 최대 세 번의 시도마다 데이터베이스에 닿지 못할 때 writer가
+  쓰는 시간이 들며, 그 사이에 1초 대기가 두 번 있습니다. JDBC 풀이라면 각
+  시도는 먼저 커넥션을 기다립니다. HikariCP의 기본 `connection-timeout`
+  30초에서는 로그 쓰기 하나가 실패로 기록되기까지 리스너 스레드를 약
+  92초(3 × 30초 + 2초) 동안 잡을 수 있습니다. 그러면 기본 풀(스레드 20개, 큐
+  100)은 잘해야 초당 실패 쓰기 10건 정도를 처리하고, 커넥션 대기가 길면
+  훨씬 적습니다. 그 이상은 큐가 차서 데이터베이스가 돌아올 때까지 로그
+  쓰기가 버려집니다. 외부 호출은 이 때문에 느려지지 않습니다.
+  *마이그레이션:* 필요 없습니다. 장애 중에 잃는 행을 줄이려면 커넥션
+  타임아웃을 낮추거나, `RetryTemplate` 또는 `ApiLogEventExecutor`를 직접
+  제공하거나, virtual thread를 켜세요. 숫자는 재시도 처리 가이드에 있습니다.
+
+### 수정
+
+- **로그 쓰기 재시도가 한 번도 실행되지 않았습니다.** 리스너의 핸들러에
+  `@Retryable(maxAttempts = 3)`이 붙어 있었지만 핸들러가 모든 예외를 직접
+  잡았기 때문에 Spring Retry는 실패를 보지 못했고, 한 번 실패한 로그 쓰기는
+  사라졌습니다. 이제 핸들러 안에서 `RetryTemplate`으로 재시도합니다. 최대
+  3회, 1초 간격으로 시도하고 그래도 실패하면 로그로 남기고 버립니다. 예외를
+  던지는 writer(JPA, MyBatis)에 해당합니다. R2DBC writer는 구독만 걸고 바로
+  반환하며 실패를 자신의 로그에 남깁니다.
+- **애플리케이션의 Jackson 모듈이 버려졌습니다.** Blackbird 커스터마이저가
+  `modulesToInstall(new BlackbirdModule())`을 호출했는데, 이 호출은 Spring
+  Boot가 모아 둔 목록을 통째로 바꿉니다. 그래서 애플리케이션의 `Module` 빈과
+  `@JsonComponent` / `@JsonMixin` 모듈이 `ObjectMapper`에서 빠졌습니다. 이제
+  Blackbird는 그 목록에 추가됩니다.
+- **성공 이벤트 발행 실패가 성공한 호출을 에러로 바꿨습니다.** 성공 이벤트가
+  `try` 안에서 발행됐고, 그 `catch`는 에러 이벤트를 발행한 뒤 다시
+  던졌습니다. 이제 성공 이벤트는 그 뒤에서 발행됩니다.
+- **`rest.client.connect-timeout`을 읽기만 하고 쓰지 않았습니다.** 쓰이지 않던
+  필드를 지웠고, Javadoc은 더 이상 이 속성이 적용된다고 말하지 않습니다. JDK
+  클라이언트에 "합리적인 기본값"이 있다는 주석은 틀렸습니다. 지정하지 않으면
+  연결 타임아웃이 없습니다. 이 속성은 여전히 적용되지 않습니다(*바뀌지 않은
+  것* 참고).
+
+### 추가
+
+- `api.log.limits.request-id`와 `api.log.limits.endpoint` — writer가
+  저장하는 값의 최대 길이(기본 36과 255, `0`은 자르지 않음, 음수면 시작
+  단계에서 멈춤).
+- `ApiLogColumnLimits` (`api-log-core`, 패키지 `kr.devslab.apilog.spi`) — 그
+  제한과, 번들 writer가 쓰는 자르기를 담은 빈. `JpaApiLogWriter`,
+  `MybatisApiLogWriter`, `R2dbcApiLogWriter`에 이것을 세 번째 인자로 받는
+  생성자가 추가됐습니다. 인자 두 개짜리 생성자는 그대로 있고 기본값을
+  씁니다.
+- `ApiLogEventExecutor` (`api-log-core`, 패키지
+  `kr.devslab.apilog.listener`) — 리스너가 쓰기를 실행하는 executor. 교체하려면
+  직접 선언하세요.
+- `ApiEventListener(ApiLogWriter, RetryTemplate)`,
+  `ApiEventListener(ApiLogWriter, RetryTemplate, ApiLogEventExecutor)` 생성자와
+  `ApiEventListener.EXECUTOR_BEAN_NAME`, `MAX_ATTEMPTS`, `BACKOFF_MILLIS`.
+- 자체 구성을 가진 애플리케이션을 스타터와 함께 띄워 그 구성이 살아남는지
+  확인하는 테스트: 엔티티와 리포지토리(직접 선언한 스캔 어노테이션이 있는
+  경우와 없는 경우, 실제 PostgreSQL), Spring Boot의 task executor와
+  애플리케이션의 `@Async` 메서드(애플리케이션에 `ExecutorService` 빈만 있는
+  경우와 Spring Boot의 task execution 자동 구성을 제외한 경우 포함), Jackson
+  모듈, 번들 DDL보다 컬럼이 넓은 테이블.
+
+### 바뀌지 않은 것
+
+- `rest.client.connect-timeout`은 3.0.1에서 정한 대로 여전히 적용되지
+  않습니다. 설정 레퍼런스가 이제 이 사실을 밝히고, `ClientHttpRequestFactory`를
+  직접 선언해 연결 타임아웃을 거는 방법을 보여 줍니다.
+- 스키마 마이그레이션은 없습니다. 번들 DDL에서 `request_id`는
+  `VARCHAR(36)`, `endpoint`는 `VARCHAR(255)` 그대로입니다.
+- 로그 쓰기 재시도는 일시적 실패로 한정하지 않았습니다. 둘을 구분하려면
+  `api-log-core`가 의존하지 않는 백엔드별 예외 타입이 필요하고, 잘못
+  분류하면 재시도로 살릴 수 있었던 행을 잃습니다. 그래서 절대 성공할 수
+  없는 쓰기도 세 번 시도합니다.
+- `ReactiveApiClientUtil`의 타입 지정 메서드는 2xx 본문을 요청한 타입으로
+  매핑할 수 없을 때 여전히 `SUCCESS`로 기록합니다(반환된 `Mono`는
+  실패합니다). 블로킹 클라이언트는 이 경우 `ERROR`로 기록합니다. 타입 지정
+  메서드는 `send(...)`를 거치도록 돼 있어서 `send`를 재정의한 서브클래스가
+  모든 호출을 볼 수 있습니다. 순서를 바꾸면 그런 재정의를 건너뛰게 됩니다.
+  이 차이는 이제 리액티브 가이드와 Javadoc에 적혀 있습니다.
+- 코어 자동 구성은 여전히 `@EnableAsync`를 켭니다. 리스너에는 더 이상
+  필요하지 않지만, 애플리케이션이 자신의 `@Async` 메서드를 위해 여기에
+  의존하고 있을 수 있습니다.
+- MyBatis 백엔드의 `@MapperScan`은 그대로입니다.
+- 새 JPA 구성은 AOT(네이티브 이미지) 처리에서 검증하지 않았습니다.
+  `PersistenceManagedTypes` 빈이 여러 개인 애플리케이션에서 영속성 유닛을
+  고르는 규칙은 빈 수준에서만 테스트했고, 실제 데이터베이스 두 개를 가진
+  애플리케이션으로는 검증하지 않았습니다.
+
 ## [3.0.1] — HTTP 클라이언트 버그 픽스: body의 Content-Type + PATCH 메서드 지원
 
 HTTP 클라이언트 유틸 (`RestApiClientUtil` / `ReactiveApiClientUtil`)의 두 가지

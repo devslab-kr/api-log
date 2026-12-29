@@ -76,10 +76,10 @@ dependencies {
     // ApplicationEventPublisher, @ConditionalOnProperty, etc.
     api("org.springframework.boot:spring-boot-starter")
 
-    // The listener's @Retryable wraps each persistence attempt — without
-    // spring-retry on the classpath consumers can't use the retry semantics.
+    // The listener retries each log write with a RetryTemplate (spring-retry).
     api("org.springframework.retry:spring-retry")
-    // @Retryable needs Spring AOP at runtime to weave the proxy.
+    // RetryConfig turns on @EnableRetry for the application's own @Retryable
+    // methods, which needs Spring AOP at runtime to weave the proxy.
     api("org.springframework.boot:spring-boot-starter-aop")
 
     // Events / payloads use Jackson directly (JsonNode in payloads, error JSON).

@@ -2,6 +2,8 @@ package kr.devslab.apilog.autoconfigure;
 
 import kr.devslab.apilog.config.RetryConfig;
 import kr.devslab.apilog.listener.ApiEventListener;
+import kr.devslab.apilog.listener.ApiLogEventExecutor;
+import kr.devslab.apilog.spi.ApiLogColumnLimits;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import kr.devslab.apilog.spi.PayloadJsonMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -15,7 +17,7 @@ import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.env.Environment;
 import org.springframework.core.task.VirtualThreadTaskExecutor;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -25,9 +27,10 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
  * the classpath; registers everything that doesn't depend on a persistence
  * backend.
  *
- * <p>Wires the async event listener, the {@link PayloadJsonMapper} helper, the
- * Blackbird-enabled Jackson customizer, the retry config, and a virtual-thread
- * / platform-thread executor for the listener.
+ * <p>Wires the event listener, the {@link PayloadJsonMapper} helper, the
+ * Blackbird-enabled Jackson customizer, the retry config, the column limits,
+ * and a dedicated platform-thread / virtual-thread executor for the listener
+ * (an {@link ApiLogEventExecutor}, see {@link #apiLogEventExecutor}).
  *
  * <p>The actual {@link ApiLogWriter} bean comes from whichever backend module
  * the consumer added — {@code api-log-jpa}, {@code api-log-r2dbc}, or
@@ -41,6 +44,15 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
  * {@code PayloadJsonMapper} bean can take it as a parameter without timing
  * games. Backend auto-configs declare {@code after = ApiLogCoreAutoConfiguration.class}
  * to chain the ordering further.
+ *
+ * <p>No ordering against Spring Boot's {@code TaskExecutionAutoConfiguration}
+ * is needed: this class registers no {@code Executor} bean, so it cannot make
+ * Spring Boot back off from its {@code applicationTaskExecutor}.
+ *
+ * <p>{@code @EnableAsync} is kept only for compatibility. The listener no
+ * longer uses {@code @Async}, but earlier versions switched it on for the
+ * whole application, and an application may have {@code @Async} methods that
+ * work only because of that.
  */
 @AutoConfiguration(after = JacksonAutoConfiguration.class)
 @ConditionalOnClass({ApiEventListener.class, ApiLogWriter.class})
@@ -49,6 +61,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @Import(RetryConfig.class)
 @EnableAsync
 public class ApiLogCoreAutoConfiguration {
+
+    private static final String THREAD_NAME_PREFIX = "ApiLogEvent-";
 
     /**
      * Shared JSON helper used by every backend writer. Lifted out of the old
@@ -70,6 +84,11 @@ public class ApiLogCoreAutoConfiguration {
      * backend artifact is present the application context fails fast at
      * startup with {@code NoSuchBeanDefinitionException}, which is more
      * actionable than silently dropping events.
+     *
+     * <p>The listener finds the {@link ApiLogEventExecutor} bean itself (it
+     * is {@code BeanFactoryAware}), so a listener bean the application
+     * declares with {@code new ApiEventListener(writer)} runs its writes on
+     * the logging executor as well.
      */
     @Bean
     @ConditionalOnMissingBean
@@ -84,41 +103,84 @@ public class ApiLogCoreAutoConfiguration {
      *
      * <p>Using {@link Jackson2ObjectMapperBuilderCustomizer} (rather than
      * defining our own {@code @Primary ObjectMapper} bean) keeps Spring Boot's
-     * default ObjectMapper as the canonical one — modules added by other
-     * customizers (consumer's own, other libraries') compose cleanly.
+     * default ObjectMapper as the canonical one.
+     *
+     * <p>The module is <em>added</em> to the builder's list through the
+     * {@code Consumer} overload of {@code modulesToInstall}. The varargs
+     * overload replaces the whole list, which would discard the modules Spring
+     * Boot collected before this customizer runs: the application's own
+     * {@code Module} beans and Spring Boot's {@code @JsonComponent} /
+     * {@code @JsonMixin} modules.
      */
     @Bean
     @ConditionalOnMissingBean(name = "apiLogJacksonCustomizer")
     public Jackson2ObjectMapperBuilderCustomizer apiLogJacksonCustomizer() {
-        return builder -> builder.modulesToInstall(new BlackbirdModule());
+        return builder -> builder.modulesToInstall(modules -> {
+            if (modules.stream().noneMatch(BlackbirdModule.class::isInstance)) {
+                modules.add(new BlackbirdModule());
+            }
+        });
     }
 
     /**
-     * Virtual-thread executor for the async event listener — preferred on
-     * Java 21+. Activated when {@code spring.threads.virtual.enabled=true}.
+     * The executor the listener runs its log writes on: one virtual thread per
+     * write when {@code spring.threads.virtual.enabled=true}, otherwise a
+     * platform-thread pool (10 core threads, 20 max, a queue of 100). Threads
+     * are named {@code ApiLogEvent-*} either way.
+     *
+     * <p>The bean's type is {@link ApiLogEventExecutor}, which is neither an
+     * {@code Executor} nor a {@code TaskExecutor}. The pool behind it is not a
+     * bean at all. That is what keeps it the listener's and nobody else's:
+     * <ul>
+     *   <li>Spring Boot's {@code @ConditionalOnMissingBean(Executor.class)}
+     *       does not see it, so {@code applicationTaskExecutor} is registered
+     *       exactly as it would be without this starter;</li>
+     *   <li>an unqualified {@code @Async} method cannot end up on it, not even
+     *       in an application where Spring Boot registers no task executor
+     *       (one that has its own {@code ExecutorService} bean, or excludes
+     *       {@code TaskExecutionAutoConfiguration}). Earlier versions exposed
+     *       the pool as a {@code TaskExecutor} bean, and {@code @Async} falls
+     *       back to the only {@code TaskExecutor} bean there is;</li>
+     *   <li>an unqualified {@code Executor} / {@code TaskExecutor} injection
+     *       point is not affected by it.</li>
+     * </ul>
+     *
+     * <p>When the pool cannot accept a write it is dropped and logged instead
+     * of throwing into the thread that published the event (see
+     * {@link ApiLogEventExecutor#execute(Runnable)}). Because only the listener
+     * submits here, nothing but log writes can be dropped.
+     *
+     * <p>An application replaces it by declaring its own
+     * {@link ApiLogEventExecutor} bean. The pool is shut down with the
+     * application context ({@link ApiLogEventExecutor#close()}).
      */
-    @Bean
-    @ConditionalOnProperty(name = "spring.threads.virtual.enabled", havingValue = "true")
-    public TaskExecutor apiLogVirtualThreadExecutor() {
-        return new VirtualThreadTaskExecutor("ApiLogEvent-");
+    @Bean(name = ApiEventListener.EXECUTOR_BEAN_NAME)
+    @ConditionalOnMissingBean
+    public ApiLogEventExecutor apiLogEventExecutor(Environment environment) {
+        if (environment.getProperty("spring.threads.virtual.enabled", Boolean.class, false)) {
+            return new ApiLogEventExecutor(new VirtualThreadTaskExecutor(THREAD_NAME_PREFIX));
+        }
+        ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+        pool.setCorePoolSize(10);
+        pool.setMaxPoolSize(20);
+        pool.setQueueCapacity(100);
+        pool.setThreadNamePrefix(THREAD_NAME_PREFIX);
+        pool.initialize();
+        return new ApiLogEventExecutor(pool, pool::shutdown);
     }
 
     /**
-     * Fallback platform-thread executor — registered when virtual threads
-     * are disabled. No {@code @ConditionalOnMissingBean(TaskExecutor.class)} here
-     * because Spring Boot always registers its own {@code applicationTaskExecutor}
-     * and we want our named executor to coexist; consumers explicitly choose by
-     * name when they want it.
+     * How long {@code request_id} and {@code endpoint} may be before the
+     * bundled writers cut them, from {@code api.log.limits.*}. The defaults
+     * are the widths of the bundled DDL (36 / 255); an application whose
+     * {@code api_log} columns are wider sets its own widths, or {@code 0} to
+     * switch the truncation off.
      */
     @Bean
-    @ConditionalOnProperty(name = "spring.threads.virtual.enabled", havingValue = "false", matchIfMissing = true)
-    public ThreadPoolTaskExecutor apiLogPlatformThreadExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(10);
-        executor.setMaxPoolSize(20);
-        executor.setQueueCapacity(100);
-        executor.setThreadNamePrefix("ApiLogEvent-");
-        executor.initialize();
-        return executor;
+    @ConditionalOnMissingBean
+    public ApiLogColumnLimits apiLogColumnLimits(ApiLogProperties properties) {
+        return new ApiLogColumnLimits(
+                properties.getLimits().getRequestId(),
+                properties.getLimits().getEndpoint());
     }
 }
