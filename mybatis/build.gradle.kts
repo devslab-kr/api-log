@@ -97,6 +97,10 @@ tasks.test {
         showStandardStreams = false
     }
     systemProperty("file.encoding", "UTF-8")
+    // Docker Engine 29 refuses clients older than API 1.44, and the docker-java
+    // that Testcontainers 1.21.3 ships with asks for an older one by default.
+    // Test JVM only; nothing published changes.
+    systemProperty("api.version", "1.44")
     finalizedBy(tasks.jacocoTestReport)
 }
 
