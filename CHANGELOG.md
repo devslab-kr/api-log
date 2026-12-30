@@ -7,6 +7,8 @@ The source of truth for the entries below is [docs/changelog.md](docs/changelog.
 
 ## [Unreleased]
 
+## [3.1.0] — The starter stops replacing your JPA scan, executor and Jackson modules
+
 Fixes for problems found in a review of 3.0.1. Several of them change
 behaviour that an application may have come to rely on; those are listed first
 with what to do about each.
@@ -427,7 +429,8 @@ See [docs/changelog.md](docs/changelog.md#020--schema-management-opt-in) for the
 
 First public release. See [docs/changelog.md](docs/changelog.md#010--initial-release) for details.
 
-[Unreleased]: https://github.com/devslab-kr/api-log/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/devslab-kr/api-log/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/devslab-kr/api-log/releases/tag/v3.1.0
 [3.0.1]: https://github.com/devslab-kr/api-log/releases/tag/v3.0.1
 [3.0.0]: https://github.com/devslab-kr/api-log/releases/tag/v3.0.0
 [0.6.0]: https://github.com/devslab-kr/api-log/releases/tag/v0.6.0
