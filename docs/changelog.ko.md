@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [3.1.0] — 스타터가 애플리케이션의 JPA 스캔, executor, Jackson 모듈을 바꾸지 않게 수정
+
 3.0.1 리뷰에서 나온 문제들을 고쳤습니다. 그중 몇 가지는
 애플리케이션이 의존하고 있었을 수 있는 동작을 바꿉니다. 그런 항목을 먼저
 적고 각각 무엇을 하면 되는지 함께 적었습니다.
@@ -558,7 +560,8 @@ v0.1.0의 자동 마이그레이션에 의존하고 있었다면:
 - `ApiLogAutoConfiguration`을 통한 자동 구성, `@ConditionalOnMissingBean` 오버라이드.
 - 서비스·리포지토리·리스너·Testcontainers 기반 PostgreSQL 통합까지 포괄적 테스트.
 
-[Unreleased]: https://github.com/devslab-kr/api-log/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/devslab-kr/api-log/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/devslab-kr/api-log/releases/tag/v3.1.0
 [3.0.1]: https://github.com/devslab-kr/api-log/releases/tag/v3.0.1
 [3.0.0]: https://github.com/devslab-kr/api-log/releases/tag/v3.0.0
 [0.6.0]: https://github.com/devslab-kr/api-log/releases/tag/v0.6.0
