@@ -3,6 +3,7 @@ package kr.devslab.apilog.mybatis.autoconfigure;
 import kr.devslab.apilog.autoconfigure.ApiLogCoreAutoConfiguration;
 import kr.devslab.apilog.mybatis.mapper.ApiLogMapper;
 import kr.devslab.apilog.mybatis.writer.MybatisApiLogWriter;
+import kr.devslab.apilog.spi.ApiLogColumnLimits;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import kr.devslab.apilog.spi.PayloadJsonMapper;
 import org.mybatis.spring.annotation.MapperScan;
@@ -57,8 +58,9 @@ public class ApiLogMybatisAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(ApiLogWriter.class)
-    public MybatisApiLogWriter mybatisApiLogWriter(ApiLogMapper mapper, PayloadJsonMapper jsonMapper) {
-        return new MybatisApiLogWriter(mapper, jsonMapper);
+    public MybatisApiLogWriter mybatisApiLogWriter(ApiLogMapper mapper, PayloadJsonMapper jsonMapper,
+                                                   ApiLogColumnLimits limits) {
+        return new MybatisApiLogWriter(mapper, jsonMapper, limits);
     }
 
     @Bean

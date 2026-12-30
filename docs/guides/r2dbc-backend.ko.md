@@ -155,6 +155,14 @@ public class ChargeService {
 End-to-end 리액티브: WebClient 호출 → 발행된 이벤트 → R2DBC writer →
 PostgreSQL. 요청 경로 어디에도 블로킹 hop이 없습니다.
 
+본문이 없는 응답(`204 No Content`)은 타입이 지정된 `Mono`를 빈 상태로
+완료시킵니다. 값이 필요한 곳에는 `switchIfEmpty(...)` 또는
+`defaultIfEmpty(...)`를 붙이세요.
+
+writer는 구독만 걸고 바로 반환합니다. 실패한 INSERT는 writer의 로그에
+남고 리스너가 재시도하지 **않습니다**(리스너의 재시도는 writer가 던지는
+실패만 봅니다. [재시도 처리](retry-handling.md) 참고).
+
 ## Writer 오버라이드
 
 행 쓰기 방식을 커스터마이즈해야 할 때 (마스킹, 추가 컬럼, 다른 테이블 등)는

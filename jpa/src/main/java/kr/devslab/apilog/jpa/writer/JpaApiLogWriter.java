@@ -5,6 +5,7 @@ import kr.devslab.apilog.event.ApiCallInitiatedEvent;
 import kr.devslab.apilog.event.ApiCallSuccessEvent;
 import kr.devslab.apilog.jpa.model.ApiLogEntity;
 import kr.devslab.apilog.jpa.repository.ApiLogRepository;
+import kr.devslab.apilog.spi.ApiLogColumnLimits;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import kr.devslab.apilog.spi.HttpErrorExtractor;
 import kr.devslab.apilog.spi.HttpErrorInfo;
@@ -39,14 +40,23 @@ public class JpaApiLogWriter implements ApiLogWriter {
 
     private final ApiLogRepository repository;
     private final PayloadJsonMapper jsonMapper;
+    private final ApiLogColumnLimits limits;
+
+    /**
+     * Creates a writer that cuts {@code request_id} / {@code endpoint} to the
+     * widths of the bundled DDL ({@link ApiLogColumnLimits#defaults()}).
+     */
+    public JpaApiLogWriter(ApiLogRepository repository, PayloadJsonMapper jsonMapper) {
+        this(repository, jsonMapper, ApiLogColumnLimits.defaults());
+    }
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void writeInitiated(ApiCallInitiatedEvent event) {
         ApiLogEntity entity = ApiLogEntity.builder()
                 .eventType(INITIATED)
-                .requestId(event.getRequest().getRequestId())
-                .endpoint(event.getRequest().getEndpoint())
+                .requestId(limits.requestId(event.getRequest().getRequestId()))
+                .endpoint(limits.endpoint(event.getRequest().getEndpoint()))
                 .payload(jsonMapper.toJsonNode(event.getRequest().getPayload()))
                 .timestamp(LocalDateTime.now())
                 .retryCount(0)
@@ -60,8 +70,8 @@ public class JpaApiLogWriter implements ApiLogWriter {
     public void writeSuccess(ApiCallSuccessEvent event) {
         ApiLogEntity entity = ApiLogEntity.builder()
                 .eventType(SUCCESS)
-                .requestId(event.getRequest().getRequestId())
-                .endpoint(event.getRequest().getEndpoint())
+                .requestId(limits.requestId(event.getRequest().getRequestId()))
+                .endpoint(limits.endpoint(event.getRequest().getEndpoint()))
                 .payload(jsonMapper.toJsonNode(event.getRequest().getPayload()))
                 .response(jsonMapper.toJsonNode(event.getResponse().getData()))
                 .statusCode(event.getResponse().getStatusCode())
@@ -80,8 +90,8 @@ public class JpaApiLogWriter implements ApiLogWriter {
 
         ApiLogEntity entity = ApiLogEntity.builder()
                 .eventType(event.isRetry() ? RETRY_ERROR : ERROR)
-                .requestId(event.getRequest().getRequestId())
-                .endpoint(event.getRequest().getEndpoint())
+                .requestId(limits.requestId(event.getRequest().getRequestId()))
+                .endpoint(limits.endpoint(event.getRequest().getEndpoint()))
                 .payload(jsonMapper.toJsonNode(event.getRequest().getPayload()))
                 .errorMessage(jsonMapper.buildErrorJson(error, info.responseBody()))
                 .statusCode(info.statusCode())

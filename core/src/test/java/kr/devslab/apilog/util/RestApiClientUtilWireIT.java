@@ -1,15 +1,20 @@
 package kr.devslab.apilog.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import kr.devslab.apilog.dto.ApiRequest;
+import kr.devslab.apilog.dto.ApiResponse;
+import kr.devslab.apilog.event.ApiCallSuccessEvent;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -17,7 +22,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.HttpMethod;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -342,8 +349,120 @@ class RestApiClientUtilWireIT {
     }
 
     // =========================================================================
+    // A successful response without a body (204) is a success for the typed
+    // variants too: null result, SUCCESS event, no exception.
+    // =========================================================================
+
+    @Test
+    void deleteSyncTyped_204NoContent_returnsNull_andIsLoggedAsSuccess() {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        RestApiClientUtil recording = utilPublishingTo(events::add);
+        server.enqueue(new MockResponse().setResponseCode(204));
+
+        TestPojo result = recording.deleteSyncTyped(url("/widgets/1"), TestPojo.class);
+
+        assertThat(result).isNull();
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent", "ApiCallSuccessEvent");
+        ApiCallSuccessEvent success = (ApiCallSuccessEvent) events.get(1);
+        assertThat(success.getResponse().getStatusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void postSyncTyped_200WithEmptyBody_returnsNull_andIsLoggedAsSuccess() {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        RestApiClientUtil recording = utilPublishingTo(events::add);
+        server.enqueue(new MockResponse().setResponseCode(200));
+
+        TestPojo result = recording.postSyncTyped(url("/widgets"), new TestPojo("Ada", 42), TestPojo.class);
+
+        assertThat(result).isNull();
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent", "ApiCallSuccessEvent");
+    }
+
+    @Test
+    void deleteAsyncTyped_204NoContent_completesWithNull_andIsLoggedAsSuccess()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        RestApiClientUtil recording = utilPublishingTo(events::add);
+        server.enqueue(new MockResponse().setResponseCode(204));
+
+        TestPojo result = recording.deleteAsyncTyped(url("/widgets/1"), TestPojo.class).get(2, TimeUnit.SECONDS);
+
+        assertThat(result).isNull();
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent", "ApiCallSuccessEvent");
+    }
+
+    // =========================================================================
+    // Logging is a side channel: a failure to publish an event must not stop
+    // the request from being sent, nor change what the caller gets back.
+    // =========================================================================
+
+    @Test
+    void publisherRejectsEveryEvent_requestIsStillSent_andTheResponseIsReturned() throws InterruptedException {
+        RestApiClientUtil rejecting = utilPublishingTo(event -> {
+            throw new TaskRejectedException("logging queue full");
+        });
+        enqueueOkJson();
+
+        ApiResponse response = rejecting.postSync(url("/widgets"), "{\"name\":\"Ada\"}");
+
+        assertThat(response.getStatusCode()).isEqualTo(200);
+        assertThat(server.takeRequest(2, TimeUnit.SECONDS)).isNotNull();
+    }
+
+    @Test
+    void successEventCannotBePublished_callIsNotTurnedIntoAnError() {
+        List<Object> events = new CopyOnWriteArrayList<>();
+        RestApiClientUtil util = utilPublishingTo(event -> {
+            if (event instanceof ApiCallSuccessEvent) {
+                throw new TaskRejectedException("logging queue full");
+            }
+            events.add(event);
+        });
+        enqueueOkJson();
+
+        TestPojo result = util.getSyncTyped(url("/widgets/1"), TestPojo.class);
+
+        assertThat(result).isNotNull();
+        // No ERROR event for a call that succeeded.
+        assertThat(eventNames(events)).containsExactly("ApiCallInitiatedEvent");
+    }
+
+    @Test
+    void publisherRejectsEveryEvent_httpFailureStillSurfacesAsTheHttpException() {
+        RestApiClientUtil rejecting = utilPublishingTo(event -> {
+            throw new TaskRejectedException("logging queue full");
+        });
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\"}"));
+
+        assertThatThrownBy(() -> rejecting.getSync(url("/widgets/1")))
+                .isInstanceOf(HttpServerErrorException.class);
+    }
+
+    @Test
+    void publisherRejectsEveryEvent_asyncCallStillCompletes()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        RestApiClientUtil rejecting = utilPublishingTo(event -> {
+            throw new TaskRejectedException("logging queue full");
+        });
+        enqueueOkJson();
+
+        ApiResponse response = rejecting.getAsync(url("/widgets/1")).get(2, TimeUnit.SECONDS);
+
+        assertThat(response.getStatusCode()).isEqualTo(200);
+    }
+
+    // =========================================================================
     // Test fixtures
     // =========================================================================
+
+    private static RestApiClientUtil utilPublishingTo(ApplicationEventPublisher publisher) {
+        return new RestApiClientUtil(RestClient.builder().build(), publisher, new ObjectMapper());
+    }
+
+    private static List<String> eventNames(List<Object> events) {
+        return events.stream().map(event -> event.getClass().getSimpleName()).toList();
+    }
 
     /**
      * Tiny POJO with field order chosen so the natural Jackson serialisation

@@ -115,6 +115,14 @@ class RestApiClientUtilSpringE2EIT {
         assertThat(resp.getStatusCode()).isEqualTo(204);
     }
 
+    @Test
+    void deleteSyncTyped_204FromRealController_returnsNullInsteadOfThrowing() {
+        // The controller answers 204 with no body. That is a successful call:
+        // the typed variant has nothing to map and returns null.
+        Echo result = util.deleteSyncTyped(url("/echo/1"), Echo.class);
+        assertThat(result).isNull();
+    }
+
     // =========================================================================
     // Body-content correctness. These would have caught any encoding,
     // serialisation, or content-type drift independently of the routing tests.

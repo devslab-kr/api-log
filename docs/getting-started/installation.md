@@ -78,7 +78,7 @@ backend artifact pulls in `api-log-core` transitively.**
 **`api-log-core`** (always — pulled transitively by every backend artifact):
 
 - `spring-boot-starter` (`@EventListener`, `@EnableAsync`, `ApplicationEventPublisher`)
-- `spring-retry` + `spring-boot-starter-aop` (listener `@Retryable` log-write retries)
+- `spring-retry` (the listener's log-write retries, done with a `RetryTemplate`) + `spring-boot-starter-aop` (`@EnableRetry`, so your own `@Retryable` methods work)
 - `jackson-databind` + `jackson-module-blackbird` (the JSONB payload serializer)
 - `spring-web` / `spring-webflux` (compile-only — the HTTP utilities reference them but require the consumer's classpath to actually include one or the other)
 
@@ -137,9 +137,10 @@ From **`api-log-core`** (`ApiLogCoreAutoConfiguration`,
 
 - `ApiEventListener` — the `@EventListener` that bridges events to the chosen `ApiLogWriter`
 - `PayloadJsonMapper` — shared JSON helper for every writer
-- `RetryConfig` — enables `@EnableRetry` so the listener's own `@Retryable` log-write retries work
-- `apiLogJacksonCustomizer` — adds Blackbird to Spring Boot's default `ObjectMapper`
-- `apiLogVirtualThreadExecutor` / `apiLogPlatformThreadExecutor` — async executor for the listener (virtual threads when enabled)
+- `RetryConfig` — enables `@EnableRetry` for your own `@Retryable` methods. The listener's log-write retry uses a `RetryTemplate` and does not depend on it
+- `apiLogJacksonCustomizer` — adds Blackbird to Spring Boot's default `ObjectMapper`, next to your own `Module` beans and `@JsonComponent` classes
+- `apiLogEventExecutor` — an `ApiLogEventExecutor`, the listener's own executor for log writes (virtual threads when enabled). It is not an `Executor` / `TaskExecutor` bean, so Spring Boot's `applicationTaskExecutor` is still registered and your `@Async` methods never run on it. See [Configuration](../reference/configuration.md#async-executor)
+- `ApiLogColumnLimits` — the longest `request_id` / `endpoint` the writers store, from `api.log.limits.*`
 - `RestApiClientUtil` (when `RestClient` is on the classpath)
 - `ReactiveApiClientUtil` (when `WebClient` is on the classpath)
 
@@ -147,7 +148,7 @@ From the **backend artifact**:
 
 - `ApiLogWriter` implementation — `JpaApiLogWriter` / `R2dbcApiLogWriter` / `MybatisApiLogWriter`, depending on which artifact you added
 - Schema initializer (BUILTIN mode) — JDBC-based for `:jpa` + `:mybatis`, pure-reactive for `:r2dbc`
-- JPA `@EntityScan` + `@EnableJpaRepositories` (`:jpa` only) or `@MapperScan` (`:mybatis` only)
+- `ApiLogEntity` added to your persistence unit + an `ApiLogRepository` bean (`:jpa` only — no `@EntityScan` / `@EnableJpaRepositories`, so your own entity and repository scanning is left alone) or `@MapperScan` (`:mybatis` only)
 
 All beans use `@ConditionalOnMissingBean`. Define your own to override.
 

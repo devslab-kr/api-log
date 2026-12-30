@@ -3,6 +3,7 @@ package kr.devslab.apilog.r2dbc.writer;
 import kr.devslab.apilog.event.ApiCallErrorEvent;
 import kr.devslab.apilog.event.ApiCallInitiatedEvent;
 import kr.devslab.apilog.event.ApiCallSuccessEvent;
+import kr.devslab.apilog.spi.ApiLogColumnLimits;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import kr.devslab.apilog.spi.HttpErrorExtractor;
 import kr.devslab.apilog.spi.HttpErrorInfo;
@@ -33,7 +34,7 @@ import static kr.devslab.apilog.Constants.SUCCESS;
  * <p>The writer subscribes to the resulting {@code Mono} inline via
  * {@code .subscribe()} so it matches the fire-and-forget semantics the core
  * listener expects (the listener doesn't consume return values, and the
- * surrounding {@code @Async} executor wouldn't propagate a {@code Mono}
+ * listener's executor wouldn't propagate a {@code Mono}
  * usefully anyway).
  *
  * <p>Subscription errors are logged but not rethrown — losing one audit row
@@ -63,13 +64,22 @@ public class R2dbcApiLogWriter implements ApiLogWriter {
 
     private final DatabaseClient databaseClient;
     private final PayloadJsonMapper jsonMapper;
+    private final ApiLogColumnLimits limits;
+
+    /**
+     * Creates a writer that cuts {@code request_id} / {@code endpoint} to the
+     * widths of the bundled DDL ({@link ApiLogColumnLimits#defaults()}).
+     */
+    public R2dbcApiLogWriter(DatabaseClient databaseClient, PayloadJsonMapper jsonMapper) {
+        this(databaseClient, jsonMapper, ApiLogColumnLimits.defaults());
+    }
 
     @Override
     public void writeInitiated(ApiCallInitiatedEvent event) {
         executeInsert(
                 INITIATED,
-                event.getRequest().getRequestId(),
-                event.getRequest().getEndpoint(),
+                limits.requestId(event.getRequest().getRequestId()),
+                limits.endpoint(event.getRequest().getEndpoint()),
                 jsonMapper.toJsonString(event.getRequest().getPayload()),
                 null,
                 null,
@@ -83,8 +93,8 @@ public class R2dbcApiLogWriter implements ApiLogWriter {
     public void writeSuccess(ApiCallSuccessEvent event) {
         executeInsert(
                 SUCCESS,
-                event.getRequest().getRequestId(),
-                event.getRequest().getEndpoint(),
+                limits.requestId(event.getRequest().getRequestId()),
+                limits.endpoint(event.getRequest().getEndpoint()),
                 jsonMapper.toJsonString(event.getRequest().getPayload()),
                 jsonMapper.toJsonString(event.getResponse().getData()),
                 event.getResponse().getStatusCode(),
@@ -101,8 +111,8 @@ public class R2dbcApiLogWriter implements ApiLogWriter {
 
         executeInsert(
                 event.isRetry() ? RETRY_ERROR : ERROR,
-                event.getRequest().getRequestId(),
-                event.getRequest().getEndpoint(),
+                limits.requestId(event.getRequest().getRequestId()),
+                limits.endpoint(event.getRequest().getEndpoint()),
                 jsonMapper.toJsonString(event.getRequest().getPayload()),
                 null,
                 info.statusCode(),

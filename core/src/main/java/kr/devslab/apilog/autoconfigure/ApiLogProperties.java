@@ -27,6 +27,12 @@ public class ApiLogProperties {
      */
     private Schema schema = new Schema();
 
+    /**
+     * Length limits applied to {@code request_id} and {@code endpoint} before
+     * a row is written. See {@link Limits}.
+     */
+    private Limits limits = new Limits();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -41,6 +47,54 @@ public class ApiLogProperties {
 
     public void setSchema(Schema schema) {
         this.schema = schema;
+    }
+
+    public Limits getLimits() {
+        return limits;
+    }
+
+    public void setLimits(Limits limits) {
+        this.limits = limits;
+    }
+
+    /**
+     * How long the two bounded text columns of {@code api_log} may be before
+     * the bundled writers cut the value. The defaults are the column widths of
+     * the bundled DDL. Raise them when your {@code api_log} table has wider
+     * columns (a table created by Hibernate's {@code ddl-auto}, or by your own
+     * migration); {@code 0} switches the truncation off for that column.
+     */
+    public static class Limits {
+
+        /**
+         * Longest {@code request_id} stored, in characters. Longer values are
+         * cut to this length. {@code 0} disables the truncation. Default: 36,
+         * the width of the column in the bundled DDL.
+         */
+        private int requestId = 36;
+
+        /**
+         * Longest {@code endpoint} stored, in characters. Longer values are
+         * cut to this length. {@code 0} disables the truncation. Default: 255,
+         * the width of the column in the bundled DDL.
+         */
+        private int endpoint = 255;
+
+        public int getRequestId() {
+            return requestId;
+        }
+
+        public void setRequestId(int requestId) {
+            this.requestId = requestId;
+        }
+
+        public int getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(int endpoint) {
+            this.endpoint = endpoint;
+        }
     }
 
     public static class Schema {

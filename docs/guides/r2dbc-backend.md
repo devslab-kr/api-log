@@ -157,6 +157,15 @@ public class ChargeService {
 End-to-end reactive: WebClient call → published events → R2DBC writer →
 PostgreSQL. No blocking hop anywhere on the request path.
 
+A response without a body (`204 No Content`) completes the typed `Mono`
+empty, so add `switchIfEmpty(...)` / `defaultIfEmpty(...)` where you need a
+value.
+
+The writer subscribes fire-and-forget: an INSERT that fails is reported in
+the writer's log and is **not** retried by the listener (the listener's
+retry only sees failures a writer throws — see
+[Retry handling](retry-handling.md)).
+
 ## Overriding the writer
 
 If you need to customize how rows are written (masking, extra columns,

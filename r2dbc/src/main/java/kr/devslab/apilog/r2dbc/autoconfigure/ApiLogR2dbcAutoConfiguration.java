@@ -2,6 +2,7 @@ package kr.devslab.apilog.r2dbc.autoconfigure;
 
 import kr.devslab.apilog.autoconfigure.ApiLogCoreAutoConfiguration;
 import kr.devslab.apilog.r2dbc.writer.R2dbcApiLogWriter;
+import kr.devslab.apilog.spi.ApiLogColumnLimits;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import kr.devslab.apilog.spi.PayloadJsonMapper;
 import io.r2dbc.spi.ConnectionFactory;
@@ -67,8 +68,9 @@ public class ApiLogR2dbcAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(ApiLogWriter.class)
-    public R2dbcApiLogWriter r2dbcApiLogWriter(DatabaseClient databaseClient, PayloadJsonMapper jsonMapper) {
-        return new R2dbcApiLogWriter(databaseClient, jsonMapper);
+    public R2dbcApiLogWriter r2dbcApiLogWriter(DatabaseClient databaseClient, PayloadJsonMapper jsonMapper,
+                                               ApiLogColumnLimits limits) {
+        return new R2dbcApiLogWriter(databaseClient, jsonMapper, limits);
     }
 
     @Bean

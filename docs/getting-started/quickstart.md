@@ -142,7 +142,7 @@ RestApiClientUtil#getSync("/users/1")
 returns ApiResponse to your code
 ```
 
-The two `publishEvent` calls happen synchronously, but `ApiEventListener` is annotated `@Async` — the actual database writes execute on a background executor. The caller never blocks on a log INSERT.
+The two `publishEvent` calls happen synchronously, but `ApiEventListener` hands the work to its own executor — the actual database writes execute on a background executor. The caller never blocks on a log INSERT.
 
 ## Where to go next
 

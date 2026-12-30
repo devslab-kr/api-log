@@ -56,9 +56,9 @@ public class UserService {
 
 - **논블로킹** — 로그 쓰기는 별도 스레드. HTTP 호출 경로는 절대 막히지 않음.
 - **PostgreSQL JSONB** — 요청·응답·에러 본문이 조회 가능한 JSON
-- **재시도 인식 스키마** — `RETRY_ERROR` 이벤트 + `retry_count` / `is_retry` 컬럼. 리스너도 일시적 DB 실패에 대해 로그 쓰기를 3회 재시도.
+- **재시도 인식 스키마** — `RETRY_ERROR` 이벤트 + `retry_count` / `is_retry` 컬럼. 리스너도 일시적 DB 실패에 대해 로그 쓰기마다 최대 3회까지 시도 (JPA와 MyBatis 백엔드).
 - **Virtual Threads 지원** — Java 21+ 비동기 설계
-- **Drop-in 스타터** — 자동 구성으로 모든 빈 등록. 직접 빈 정의하면 오버라이드.
+- **Drop-in 스타터** — 자동 구성으로 모든 빈 등록. 직접 빈 정의하면 오버라이드. 애플리케이션의 엔티티와 리포지토리 스캔, task executor, Jackson 모듈은 그대로 둡니다.
 
 ## 아키텍처
 
@@ -205,8 +205,8 @@ public class MyClient {
 |---|---|---|
 | `id` | BIGSERIAL | PK |
 | `event_type` | VARCHAR(50) | `INITIATED`, `SUCCESS`, `ERROR`, `RETRY_ERROR` |
-| `request_id` | VARCHAR(36) | UUID correlation id |
-| `endpoint` | VARCHAR(255) | 대상 URL |
+| `request_id` | VARCHAR(36) | UUID correlation id (더 긴 값은 잘림, 컬럼이 더 넓다면 `api.log.limits.request-id`) |
+| `endpoint` | VARCHAR(255) | 대상 URL (더 긴 값은 잘림, 컬럼이 더 넓다면 `api.log.limits.endpoint`) |
 | `payload` | JSONB | 요청 본문 |
 | `response` | JSONB | 응답 본문 |
 | `error_message` | JSONB | `{type, message, responseBody?}` |

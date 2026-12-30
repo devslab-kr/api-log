@@ -50,6 +50,8 @@ public class UserService {
 2. 2xx 응답 시 → `ApiCallSuccessEvent` → 실제 상태 코드와 본문을 가진 `SUCCESS` 행
 3. 4xx/5xx 또는 네트워크 실패 시 → `ApiCallErrorEvent` → `status_code`, 구조화된 `error_message`, 업스트림 `responseBody`를 가진 `ERROR` 행
 
+블로킹 클라이언트와 다른 경우가 하나 있습니다. 타입 지정 메서드(`getTyped`, `postTyped`, `sendTyped` 등)는 교환이 끝나고 `SUCCESS` 행이 발행된 뒤에 본문을 매핑합니다. 2xx 본문을 요청한 타입으로 매핑할 수 없으면 반환된 `Mono`는 `RuntimeException`("Failed to deserialize response body")으로 실패하지만, HTTP 교환 자체는 성공했기 때문에 호출은 `SUCCESS`로 기록됩니다. `RestApiClientUtil`은 같은 상황을 `ERROR`로 기록합니다. 실패한 `Mono`는 파이프라인에서 처리하고, `api_log`에서 찾지 마세요.
+
 ## 메서드 매트릭스
 
 블로킹 클라이언트와 동일한 형태 — 모든 verb × raw / typed + `send()` / `sendTyped()` 코어.

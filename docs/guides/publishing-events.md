@@ -10,7 +10,7 @@ If you already have an HTTP client (WebClient, OkHttp, Apache HttpClient, a vend
 | `ApiCallSuccessEvent` | Request returned a 2xx response | `(source, ApiRequest, ApiResponse)` |
 | `ApiCallErrorEvent` | Request failed (4xx, 5xx, network, timeout) | `(source, ApiRequest, Throwable, retryCount, isRetry)` |
 
-All three extend `org.springframework.context.ApplicationEvent`. `ApiEventListener` is `@Async`, so publishing is non-blocking.
+All three extend `org.springframework.context.ApplicationEvent`. `ApiEventListener` hands each log write to its own executor, so publishing is non-blocking.
 
 ## Minimal example
 

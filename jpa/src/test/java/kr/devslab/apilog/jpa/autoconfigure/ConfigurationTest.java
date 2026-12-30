@@ -1,5 +1,6 @@
 package kr.devslab.apilog.jpa.autoconfigure;
 
+import kr.devslab.apilog.listener.ApiLogEventExecutor;
 import kr.devslab.apilog.spi.ApiLogWriter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.module.blackbird.BlackbirdModule;
@@ -7,8 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
-import org.springframework.core.task.TaskExecutor;
-import org.springframework.core.task.VirtualThreadTaskExecutor;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -16,6 +15,10 @@ import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -75,14 +78,29 @@ class ConfigurationTest {
     }
 
     @Test
-    void virtualThreadExecutor_isWhatWeUseWhenSpringVirtualThreadsAreOn() {
-        TaskExecutor taskExecutor = applicationContext.getBean("apiLogVirtualThreadExecutor", TaskExecutor.class);
-        assertThat(taskExecutor).isInstanceOf(VirtualThreadTaskExecutor.class);
+    void virtualThreadExecutor_isWhatWeUseWhenSpringVirtualThreadsAreOn() throws Exception {
+        // The logging executor is an ApiLogEventExecutor bean, not a
+        // TaskExecutor bean, so what it runs on is checked by running a task.
+        ApiLogEventExecutor executor = applicationContext.getBean("apiLogEventExecutor", ApiLogEventExecutor.class);
+        CompletableFuture<Thread> ranOn = new CompletableFuture<>();
+
+        assertThat(executor.execute(() -> ranOn.complete(Thread.currentThread()))).isTrue();
+
+        Thread thread = ranOn.get(5, TimeUnit.SECONDS);
+        assertThat(thread.isVirtual()).isTrue();
+        assertThat(thread.getName()).startsWith("ApiLogEvent-");
     }
 
     @Test
-    void platformThreadExecutor_isAbsentWhenVirtualThreadsAreOn() {
+    void loggingExecutorIsNotExposedAsATaskExecutorBean() {
+        // Up to 3.0.1 these two names were TaskExecutor beans, which made the
+        // logging executor a candidate for the application's own @Async work.
+        assertThat(applicationContext.containsBean("apiLogVirtualThreadExecutor")).isFalse();
         assertThat(applicationContext.containsBean("apiLogPlatformThreadExecutor")).isFalse();
+        assertThat(applicationContext.getBeansOfType(Executor.class).values())
+                .noneMatch(executor -> executor.getClass().getName().startsWith("kr.devslab"));
+        assertThat(applicationContext.getBeansOfType(Executor.class))
+                .doesNotContainKey("apiLogEventExecutor");
     }
 
     @Test

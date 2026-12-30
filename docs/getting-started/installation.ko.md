@@ -78,7 +78,7 @@ v3.0.0부터 스타터가 백엔드 비종속 코어 + 영속화 백엔드 1개�
 **`api-log-core`** (백엔드 아티팩트가 자동으로 가져옴):
 
 - `spring-boot-starter` (`@EventListener`, `@EnableAsync`, `ApplicationEventPublisher`)
-- `spring-retry` + `spring-boot-starter-aop` (리스너의 `@Retryable` 로그 쓰기 재시도)
+- `spring-retry` (리스너의 로그 쓰기 재시도, `RetryTemplate` 사용) + `spring-boot-starter-aop` (`@EnableRetry`, 애플리케이션의 `@Retryable` 메서드용)
 - `jackson-databind` + `jackson-module-blackbird` (JSONB 페이로드 직렬화)
 - `spring-web` / `spring-webflux` (compile-only — HTTP 유틸이 참조하지만, 사용자 classpath에 실제로 있어야 활성화)
 
@@ -137,9 +137,10 @@ api:
 
 - `ApiEventListener` — 이벤트를 등록된 `ApiLogWriter`로 연결하는 `@EventListener`
 - `PayloadJsonMapper` — 모든 writer가 공유하는 JSON 헬퍼
-- `RetryConfig` — `@EnableRetry` 활성화 (리스너의 로그 쓰기 `@Retryable` 동작용)
-- `apiLogJacksonCustomizer` — Spring Boot 기본 `ObjectMapper`에 Blackbird 추가
-- `apiLogVirtualThreadExecutor` / `apiLogPlatformThreadExecutor` — 리스너용 async executor (Virtual Threads 활성화 시 virtual)
+- `RetryConfig` — 애플리케이션의 `@Retryable` 메서드를 위해 `@EnableRetry` 활성화. 리스너의 로그 쓰기 재시도는 `RetryTemplate`을 쓰므로 여기에 의존하지 않습니다
+- `apiLogJacksonCustomizer` — Spring Boot 기본 `ObjectMapper`에 Blackbird 추가. 애플리케이션의 `Module` 빈과 `@JsonComponent` 클래스는 그대로 유지됩니다
+- `apiLogEventExecutor` — `ApiLogEventExecutor` 타입, 로그 쓰기를 위한 리스너 전용 executor (Virtual Threads 활성화 시 virtual). `Executor` / `TaskExecutor` 빈이 아니므로 Spring Boot의 `applicationTaskExecutor`가 그대로 등록되고, 애플리케이션의 `@Async` 메서드는 이 executor에서 실행되지 않습니다. [설정](../reference/configuration.md#async-executor) 참고
+- `ApiLogColumnLimits` — writer가 저장하는 `request_id` / `endpoint`의 최대 길이, `api.log.limits.*`에서 읽음
 - `RestApiClientUtil` (classpath에 `RestClient`가 있을 때)
 - `ReactiveApiClientUtil` (classpath에 `WebClient`가 있을 때)
 
@@ -147,7 +148,7 @@ api:
 
 - `ApiLogWriter` 구현체 — 추가한 아티팩트에 따라 `JpaApiLogWriter` / `R2dbcApiLogWriter` / `MybatisApiLogWriter`
 - 스키마 초기화 (BUILTIN 모드) — `:jpa` + `:mybatis`는 JDBC 기반, `:r2dbc`는 순수 리액티브
-- JPA `@EntityScan` + `@EnableJpaRepositories` (`:jpa`만) 또는 `@MapperScan` (`:mybatis`만)
+- 영속성 유닛에 `ApiLogEntity` 추가 + `ApiLogRepository` 빈 (`:jpa`만. `@EntityScan`과 `@EnableJpaRepositories`를 쓰지 않으므로 애플리케이션의 엔티티와 리포지토리 스캔은 그대로입니다) 또는 `@MapperScan` (`:mybatis`만)
 
 모든 빈은 `@ConditionalOnMissingBean`. 직접 빈을 정의하면 오버라이드됩니다.
 

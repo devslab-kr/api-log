@@ -56,9 +56,9 @@ Bodies are stored as JSONB, so you can query them with `->`, `->>`, and GIN inde
 
 - **Non-blocking** — log writes happen on a separate thread, never on the request path
 - **PostgreSQL JSONB** — request/response/error bodies preserved as queryable JSON
-- **Retry-aware schema** — `RETRY_ERROR` event + `retry_count` / `is_retry` columns for tracking flaky calls. The listener also retries its own log writes 3× on transient DB failures.
+- **Retry-aware schema** — `RETRY_ERROR` event + `retry_count` / `is_retry` columns for tracking flaky calls. The listener also makes up to 3 attempts at each of its own log writes on transient DB failures (JPA and MyBatis backends).
 - **Virtual Threads ready** — designed for Java 21+ async with low memory footprint
-- **Drop-in starter** — auto-configuration registers all beans behind `@ConditionalOnMissingBean`
+- **Drop-in starter** — auto-configuration registers all beans behind `@ConditionalOnMissingBean`, and stays out of your application's own setup: your entity and repository scanning, your task executor and your Jackson modules are left as they are
 
 ## Architecture
 
@@ -202,8 +202,8 @@ public class MyClient {
 |-----------------|--------------|---------------------------------------------|
 | `id`            | BIGSERIAL    | PK                                          |
 | `event_type`    | VARCHAR(50)  | `INITIATED`, `SUCCESS`, `ERROR`, `RETRY_ERROR` |
-| `request_id`    | VARCHAR(36)  | UUID correlation id                            |
-| `endpoint`      | VARCHAR(255) | Target URL                                  |
+| `request_id`    | VARCHAR(36)  | UUID correlation id (longer values are truncated; `api.log.limits.request-id` if your column is wider) |
+| `endpoint`      | VARCHAR(255) | Target URL (longer values are truncated; `api.log.limits.endpoint` if your column is wider) |
 | `payload`       | JSONB        | Request body                                |
 | `response`      | JSONB        | Response body                               |
 | `error_message` | JSONB        | Error details (if any)                      |

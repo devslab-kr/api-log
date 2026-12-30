@@ -116,6 +116,13 @@ class ReactiveApiClientUtilSpringE2EIT {
         assertThat(resp.getStatusCode()).isEqualTo(204);
     }
 
+    @Test
+    void deleteTyped_204FromRealController_completesEmptyInsteadOfFailing() {
+        // 204 with no body is a successful call: nothing to map, empty Mono.
+        assertThat(util.deleteTyped(url("/echo/1"), Echo.class).blockOptional(Duration.ofSeconds(5)))
+                .isEmpty();
+    }
+
     // =========================================================================
     // Body-content correctness across the reactive serialisation path.
     // =========================================================================

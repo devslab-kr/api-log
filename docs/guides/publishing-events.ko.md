@@ -10,7 +10,7 @@
 | `ApiCallSuccessEvent` | 2xx 응답 수신 | `(source, ApiRequest, ApiResponse)` |
 | `ApiCallErrorEvent` | 요청 실패 (4xx, 5xx, 네트워크, 타임아웃) | `(source, ApiRequest, Throwable, retryCount, isRetry)` |
 
-세 클래스 모두 `org.springframework.context.ApplicationEvent`를 상속. `ApiEventListener`는 `@Async`라서 발행은 논블로킹.
+세 클래스 모두 `org.springframework.context.ApplicationEvent`를 상속. `ApiEventListener`는 로그 쓰기를 전용 executor에 넘기므로 발행은 논블로킹.
 
 ## 최소 예시
 

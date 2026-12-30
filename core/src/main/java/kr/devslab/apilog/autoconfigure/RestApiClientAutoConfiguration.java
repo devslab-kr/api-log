@@ -27,8 +27,9 @@ import org.springframework.web.client.RestClient;
  *
  * <p>Registers:
  * <ul>
- *   <li>{@link ClientHttpRequestFactory} with configurable timeouts
- *       ({@code rest.client.connect-timeout}, {@code rest.client.read-timeout})</li>
+ *   <li>{@link ClientHttpRequestFactory} with a configurable read timeout
+ *       ({@code rest.client.read-timeout}). There is no connect-timeout
+ *       setting: see {@link #apiLogClientHttpRequestFactory()}.</li>
  *   <li>{@link MappingJackson2HttpMessageConverter} using the Spring Boot
  *       {@link ObjectMapper} (Blackbird-enabled by the core customizer)</li>
  *   <li>{@link RestClient} with the converter wired in, optional base URL via
@@ -43,9 +44,6 @@ import org.springframework.web.client.RestClient;
 @ConditionalOnClass(RestClient.class)
 @ConditionalOnProperty(name = "api.log.enabled", havingValue = "true", matchIfMissing = true)
 public class RestApiClientAutoConfiguration {
-
-    @Value("${rest.client.connect-timeout:5000}")
-    private int connectTimeout;
 
     @Value("${rest.client.read-timeout:30000}")
     private int readTimeout;
@@ -66,19 +64,23 @@ public class RestApiClientAutoConfiguration {
      * included — and uses Java 11+ as the floor api-log already targets.
      *
      * <p>v3.0.1 — switched from {@code SimpleClientHttpRequestFactory} after a
-     * PATCH integration test surfaced the JDK behaviour. The connect/read
-     * timeout properties are preserved.
+     * PATCH integration test surfaced the JDK behaviour.
+     *
+     * <p><b>Timeouts.</b> Only {@code rest.client.read-timeout} is applied.
+     * {@code rest.client.connect-timeout} is <em>not</em> read: the connect
+     * timeout belongs to the underlying {@code java.net.http.HttpClient}, and
+     * the default client this factory builds has none, so a connection attempt
+     * to an unreachable host waits for the operating system's TCP timeout.
+     * To bound it, declare your own {@link ClientHttpRequestFactory} bean
+     * (this one is {@link ConditionalOnMissingBean}), for example
+     * {@code new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+     * .connectTimeout(Duration.ofSeconds(5)).build())}.
      */
     @Bean
     @ConditionalOnMissingBean
     public ClientHttpRequestFactory apiLogClientHttpRequestFactory() {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory();
         factory.setReadTimeout(Duration.ofMillis(readTimeout));
-        // Connect timeout is set on the underlying HttpClient. The default-builder
-        // path JdkClientHttpRequestFactory uses applies a sensible default; we
-        // leave it as-is rather than reach into HttpClient construction because the
-        // property contract is the request-level read timeout. Consumers who need a
-        // tighter connect timeout swap the bean (it's @ConditionalOnMissingBean).
         return factory;
     }
 

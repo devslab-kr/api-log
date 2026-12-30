@@ -66,7 +66,7 @@ Bodies (`payload`, `response`, `error_message`) are stored as JSONB — queryabl
 
 -   :material-restart: **Retry-aware schema**
 
-    `RETRY_ERROR` event type + `retry_count` / `is_retry` columns let you record every attempt of a flaky call. The listener also retries its own log writes 3× on transient DB failures, so a wobbly connection doesn't lose log rows.
+    `RETRY_ERROR` event type + `retry_count` / `is_retry` columns let you record every attempt of a flaky call. The listener also makes up to 3 attempts at each of its own log writes (JPA and MyBatis backends), so a wobbly connection doesn't lose log rows.
 
 -   :material-rocket-launch: **Virtual Threads ready**
 
